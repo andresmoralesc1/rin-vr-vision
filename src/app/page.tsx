@@ -1,26 +1,16 @@
 import { Hero } from '@/components/landing/Hero';
+import { HowItWorksDemo } from '@/components/landing/HowItWorksDemo';
 import { Features } from '@/components/landing/Features';
 import { Gallery } from '@/components/landing/Gallery';
 import { MarketingLayout } from '@/components/landing/MarketingLayout';
-import { searchWheels } from '@/lib/pexels/client';
 
-// PEXELS_API_KEY is runtime-only (injected via docker env_file, not baked
-// into the image), so the page must render at request time — ISR would
-// cache the build-time prerender (which lacks the key) for an hour.
-export const dynamic = 'force-dynamic';
-
-export default async function LandingPage() {
-  let photos = undefined;
-  try {
-    photos = await searchWheels('car wheel rim', 12);
-  } catch (err) {
-    console.warn('Pexels fetch failed:', err);
-  }
+export default function LandingPage() {
   return (
     <MarketingLayout>
-      <Hero backdrop={photos?.[0]} />
+      <Hero />
+      <HowItWorksDemo />
       <Features />
-      <Gallery photos={photos?.slice(1)} />
+      <Gallery />
     </MarketingLayout>
   );
 }

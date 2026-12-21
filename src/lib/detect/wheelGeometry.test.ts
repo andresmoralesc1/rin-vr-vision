@@ -1,0 +1,25 @@
+import { describe, it, expect } from 'vitest';
+import { estimateDualWheelPose, estimateYawFromEllipse } from './wheelGeometry';
+
+describe('wheelGeometry', () => {
+  it('returns 0° yaw for a circular profile wheel', () => {
+    expect(estimateYawFromEllipse({ rx: 0.1, ry: 0.1 })).toBe(0);
+  });
+
+  it('estimates ~60° yaw when horizontal radius is half the vertical radius', () => {
+    expect(estimateYawFromEllipse({ rx: 0.05, ry: 0.1 }, false)).toBeCloseTo(60, 0);
+    expect(estimateYawFromEllipse({ rx: 0.05, ry: 0.1 }, true)).toBeCloseTo(-60, 0);
+  });
+
+  it('computes rearScale, rollDeg, and yawDeg for a tilted 3/4 dual-wheel shot', () => {
+    const pose = estimateDualWheelPose(
+      { cx: 0.25, cy: 0.62, rx: 0.08, ry: 0.1 },
+      { cx: 0.75, cy: 0.57, rx: 0.064, ry: 0.08 },
+      1000,
+      1000,
+    );
+    expect(pose.rearScale).toBeCloseTo(0.8, 2);
+    expect(pose.rollDeg).toBeGreaterThan(0);
+    expect(pose.yawDeg).toBeLessThan(0);
+  });
+});

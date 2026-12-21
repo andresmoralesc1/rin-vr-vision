@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Logo } from '@/components/ui/Logo';
 
@@ -19,32 +19,41 @@ export function Header() {
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' : pathname.startsWith(href);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   return (
     <header className="sticky top-0 z-50 border-b border-white/10 bg-bg-primary/80 backdrop-blur supports-[backdrop-filter]:bg-bg-primary/60">
       <nav
         aria-label="Navegación principal"
-        className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4"
+        className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4"
       >
         {/* Logo */}
         <Link
           href="/"
-          className="flex items-center gap-2 rounded-md text-text-primary transition-opacity hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md text-text-primary transition-opacity hover:opacity-85 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           onClick={() => setOpen(false)}
         >
-          <Logo size={28} className="text-accent-primary" />
+          <Logo size={30} className="shrink-0 text-text-primary" />
           <span className="font-bold tracking-tight">Rin VR Vision</span>
         </Link>
 
         {/* Desktop nav */}
-        <ul className="hidden items-center gap-1 md:flex">
+        <ul className="hidden items-center gap-2 md:flex">
           {NAV.map((item) => (
             <li key={item.href}>
               <Link
                 href={item.href}
                 aria-current={isActive(item.href) ? 'page' : undefined}
-                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium underline-offset-8 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
                   isActive(item.href)
-                    ? 'text-text-primary'
+                    ? 'text-text-primary underline decoration-accent-primary decoration-2'
                     : 'text-text-muted hover:text-text-primary'
                 }`}
               >
@@ -55,18 +64,18 @@ export function Header() {
         </ul>
 
         {/* Desktop CTA */}
-        <Button href="/app" className="hidden px-4 md:inline-block">
+        <Button href="/app" className="hidden shrink-0 px-4 py-2 md:inline-flex">
           Probar AR
         </Button>
 
         {/* Mobile toggle */}
         <button
           type="button"
-          aria-label="Abrir menú"
+          aria-label={open ? 'Cerrar menú' : 'Abrir menú'}
           aria-expanded={open}
           aria-controls="mobile-menu"
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-text-primary hover:bg-white/5 md:hidden"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-text-primary hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary md:hidden"
         >
           <svg
             width="22"
@@ -101,16 +110,16 @@ export function Header() {
           id="mobile-menu"
           className="border-t border-white/10 bg-bg-primary/95 backdrop-blur md:hidden"
         >
-          <ul className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-4">
+          <ul className="mx-auto flex max-w-6xl flex-col gap-1 p-4">
             {NAV.map((item) => (
               <li key={item.href}>
                 <Link
                   href={item.href}
                   onClick={() => setOpen(false)}
                   aria-current={isActive(item.href) ? 'page' : undefined}
-                  className={`block rounded-md px-3 py-3 text-base font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+                  className={`flex min-h-[44px] items-center rounded-md px-3 text-base font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
                     isActive(item.href)
-                      ? 'bg-white/5 text-text-primary'
+                      ? 'bg-white/10 text-text-primary'
                       : 'text-text-muted hover:bg-white/5 hover:text-text-primary'
                   }`}
                 >
@@ -122,7 +131,7 @@ export function Header() {
               <Button
                 href="/app"
                 onClick={() => setOpen(false)}
-                className="block w-full px-4 py-3 text-base"
+                className="flex min-h-[44px] w-full px-4 py-3 text-base"
               >
                 Probar AR
               </Button>

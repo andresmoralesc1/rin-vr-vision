@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Manrope } from 'next/font/google';
 import '../styles/globals.css';
 
@@ -9,16 +9,27 @@ const manrope = Manrope({
   variable: '--font-manrope',
 });
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#0A0A0A',
+};
+
 export const metadata: Metadata = {
   title: {
-    default: 'Rin VR Vision · Probá rines en AR',
+    default: 'Rin VR Vision · Prueba rines en AR',
     template: '%s',
   },
-  description: 'Visualizá acabados de rines (chrome, negro mate, plata) sobre tu auto en realidad aumentada. Sin descargas.',
+  description:
+    'Visualiza 10 diseños de rines 3D en 14 acabados metálicos sobre tu auto en realidad aumentada, con comparador Antes y Después directo desde tu navegador.',
   openGraph: {
     type: 'website',
     locale: 'es_CO',
     siteName: 'Rin VR Vision',
+    title: 'Rin VR Vision · Prueba rines en AR',
+    description:
+      '10 diseños forjados 3D, 14 acabados PBR, mordazas pintables y comparador Antes / Después sin descargas.',
   },
 };
 

@@ -11,7 +11,7 @@ const VALUES = [
   {
     title: 'Cero fricción',
     body:
-      'Probá un acabado sin instalar nada. Apuntás la cámara a tu rueda, elegís el acabado, listo. Sin apps, sin registros.',
+      'Prueba un acabado sin instalar nada. Apuntas la cámara a tu rueda, eliges el acabado y listo. Sin apps ni registros.',
     icon: (
       <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" strokeLinejoin="round" />
     ),
@@ -19,7 +19,7 @@ const VALUES = [
   {
     title: 'Honestidad visual',
     body:
-      'Materiales PBR (chrome, negro mate, plata) renderizados con la misma física que un configurador profesional. Lo que ves es lo que vas a recibir.',
+      '14 materiales PBR metálicos y satinados (cromo, negro mate, plata, grafito, bronce, oro, titanio satinado, cobre, esmeralda, blanco brillante, oro rosa, carbono, rojo candy y azul cobalto) con iluminación adaptada a tu escena.',
     icon: (
       <>
         <circle cx="12" cy="12" r="10" />
@@ -41,9 +41,9 @@ const VALUES = [
 ];
 
 const STATS = [
-  { label: 'Acabados disponibles', value: '3' },
-  { label: 'Dispositivos soportados', value: 'iOS + Android' },
-  { label: 'Tiempo de prueba', value: '< 30 s' },
+  { label: 'Modelos 3D', value: '10' },
+  { label: 'Acabados PBR', value: '14' },
+  { label: 'Colores de mordaza', value: '5' },
 ];
 
 export default function NosotrosPage() {
@@ -53,10 +53,10 @@ export default function NosotrosPage() {
       <section className="relative overflow-hidden border-b border-white/10">
         <div className="absolute inset-0 bg-gradient-to-br from-bg-surface via-bg-primary to-bg-surface" />
         <div className="relative mx-auto max-w-3xl px-4 py-20 text-center md:py-28">
-          <span className="mb-3 inline-block text-sm font-medium uppercase tracking-widest text-accent-primary">
+          <span className="mb-3 inline-block text-sm font-medium text-accent-primary">
             Nosotros
           </span>
-          <h1 className="mb-6 text-4xl font-bold leading-tight tracking-tight md:text-6xl">
+          <h1 className="mb-6 text-4xl font-bold leading-tight tracking-tight [text-wrap:balance] md:text-6xl">
             Comprar rines debería ser más fácil
           </h1>
           <p className="text-lg text-text-muted md:text-xl">
@@ -68,7 +68,7 @@ export default function NosotrosPage() {
       {/* Story */}
       <section className="mx-auto max-w-3xl px-4 py-16 md:py-20">
         <h2 className="mb-6 text-2xl font-bold md:text-3xl">Nuestra historia</h2>
-        <div className="space-y-5 text-text-muted leading-relaxed">
+        <div className="space-y-5 leading-relaxed text-text-muted">
           <p>
             Empezamos en 2026 con una pregunta simple: ¿por qué todavía compramos rines basándonos en fotos de catálogo? Cada vez que alguien invierte en un juego nuevo, está eligiendo entre 3 o 4 acabados que parecen idénticos en la pantalla de un e-commerce.
           </p>
@@ -76,7 +76,7 @@ export default function NosotrosPage() {
             La respuesta obvia era realidad aumentada, pero las apps existentes requerían descargar, registrar y escanear marcadores. Queríamos algo que funcionara en menos de 30 segundos, desde el navegador del teléfono, sin pedirte la tarjeta.
           </p>
           <p>
-            Hoy, Rin VR Vision es eso: abrís el sitio, apuntás la cámara a tu rueda, y movés el acabado con el dedo hasta que quede como te gusta. La cámara nunca sale de tu dispositivo.
+            Hoy, Rin VR Vision es eso: abres el sitio, apuntas la cámara a tu rueda y cambias el acabado con el dedo hasta que quede como te gusta. La cámara nunca sale de tu dispositivo.
           </p>
         </div>
       </section>
@@ -90,7 +90,7 @@ export default function NosotrosPage() {
               key={v.title}
               className="group rounded-xl border border-white/10 bg-bg-surface p-6 transition-all hover:border-accent-primary/40"
             >
-              <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-lg bg-accent-primary/10 text-accent-primary transition-colors group-hover:bg-accent-primary/20">
+              <span className="mb-4 inline-flex size-12 items-center justify-center rounded-lg bg-accent-primary/10 text-accent-primary transition-colors group-hover:bg-accent-primary/20">
                 <svg
                   width="24"
                   height="24"
@@ -118,8 +118,8 @@ export default function NosotrosPage() {
           <dl className="grid gap-8 md:grid-cols-3">
             {STATS.map((s) => (
               <div key={s.label} className="text-center">
-                <dt className="text-sm uppercase tracking-wider text-text-muted">{s.label}</dt>
-                <dd className="mt-2 text-3xl font-bold text-accent-primary md:text-4xl">{s.value}</dd>
+                <dt className="text-sm text-text-muted">{s.label}</dt>
+                <dd className="mt-2 text-3xl font-bold tabular-nums text-accent-primary md:text-4xl">{s.value}</dd>
               </div>
             ))}
           </dl>
@@ -130,7 +130,7 @@ export default function NosotrosPage() {
       <section className="mx-auto max-w-3xl px-4 py-16 text-center">
         <h2 className="mb-4 text-3xl font-bold">Listo para probarlo</h2>
         <p className="mb-8 text-text-muted">
-          Apuntá tu teléfono a tu rueda y elegí un acabado. Tarda menos que leer este párrafo.
+          Apunta tu teléfono a tu rueda y elige un acabado. Tarda menos que leer este párrafo.
         </p>
         <Button href="/app" size="hero">
           Probar AR

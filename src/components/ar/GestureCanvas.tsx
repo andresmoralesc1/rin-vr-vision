@@ -1,59 +1,94 @@
 'use client';
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useEffect } from 'react';
 import { useCalibration } from '@/lib/calibration/context';
 
 type Point = { x: number; y: number };
 
+const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
 export function GestureCanvas() {
   const { calibration, dispatch } = useCalibration();
-  const last = useRef<Point | null>(null);
+  const calibRef = useRef(calibration);
+  useEffect(() => {
+    calibRef.current = calibration;
+  }, [calibration]);
+
+  const activePointers = useRef<Map<number, Point>>(new Map());
+  const isPinching = useRef(false);
   const lastDist = useRef<number | null>(null);
   const lastAngle = useRef<number | null>(null);
 
   const onDown = useCallback((e: React.PointerEvent) => {
-    (e.target as Element).setPointerCapture(e.pointerId);
-    last.current = { x: e.clientX, y: e.clientY };
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    try {
+      (e.target as Element).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported for synthetic events.
+    }
+    activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.current.size >= 2) {
+      isPinching.current = true;
+      lastDist.current = null;
+      lastAngle.current = null;
+    }
   }, []);
 
   const onMove = useCallback(
     (e: React.PointerEvent) => {
-      if (!last.current) return;
-      // While a 2-finger pinch is in progress, defer to TouchEvent
-      // handling. Drag resumes automatically once either finger lifts
-      // (see `onUp` clearing `lastDist`).
-      if (e.pointerType === 'touch' && lastDist.current !== null) {
+      const pointers = activePointers.current;
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const nextPt = { x: e.clientX, y: e.clientY };
+      pointers.set(e.pointerId, nextPt);
+
+      // Defer strictly to 2-finger pinch/tilt whenever more than one pointer is active.
+      if (isPinching.current || pointers.size >= 2) {
         return;
       }
-      const dx = (e.clientX - last.current.x) / window.innerWidth;
-      const dy = (e.clientY - last.current.y) / window.innerHeight;
-      dispatch({ type: 'set', field: 'x', value: dx * 2 });
-      dispatch({ type: 'set', field: 'y', value: -dy * 2 });
-      last.current = { x: e.clientX, y: e.clientY };
+
+      const dx = (nextPt.x - prev.x) / Math.max(1, window.innerWidth);
+      const dy = (nextPt.y - prev.y) / Math.max(1, window.innerHeight);
+      const current = calibRef.current;
+      // Exact 1:1 NDC delta (viewport spans [-1, 1] across screen width/height).
+      const nextX = clamp(current.x + dx * 2.0, -1, 1);
+      const nextY = clamp(current.y + dy * 2.0, -1, 1);
+      calibRef.current = { ...current, x: nextX, y: nextY };
+      dispatch({ type: 'set', field: 'x', value: nextX });
+      dispatch({ type: 'set', field: 'y', value: nextY });
     },
     [dispatch],
   );
 
-  // Clear `lastDist`/`lastAngle` in PointerUp too (in addition to
-  // TouchEnd): after a 2-finger gesture, lifting one finger would
-  // otherwise leave `lastDist` set, blocking the 1-finger drag of the
-  // remaining finger until the second finger lifts.
-  const onUp = useCallback(() => {
-    last.current = null;
-    lastDist.current = null;
-    lastAngle.current = null;
+  const endPointer = useCallback((e: React.PointerEvent) => {
+    const pointers = activePointers.current;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) {
+      lastDist.current = null;
+      lastAngle.current = null;
+    }
+    if (pointers.size === 0) {
+      isPinching.current = false;
+    }
   }, []);
 
   const onWheel = useCallback(
     (e: React.WheelEvent) => {
-      const delta = e.deltaY > 0 ? -0.05 : 0.05;
-      dispatch({
-        type: 'set',
-        field: 'scale',
-        value: Math.max(0.2, Math.min(2, 1 + delta)),
-      });
+      const current = calibRef.current;
+      const step = e.deltaY > 0 ? -0.06 : 0.06;
+      const nextScale = clamp(current.scale + step, 0.2, 2);
+      calibRef.current = { ...current, scale: nextScale };
+      dispatch({ type: 'set', field: 'scale', value: nextScale });
     },
     [dispatch],
   );
+
+  const onTouchStart = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length >= 2) {
+      isPinching.current = true;
+      lastDist.current = null;
+      lastAngle.current = null;
+    }
+  }, []);
 
   const onTouchMove = useCallback(
     (e: React.TouchEvent) => {
@@ -61,45 +96,61 @@ export function GestureCanvas() {
       const a = e.touches[0];
       const b = e.touches[1];
       if (!a || !b) return;
+      isPinching.current = true;
+
       const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       const angle =
         (Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX) * 180) / Math.PI;
-      if (lastDist.current !== null) {
-        // Pinch accumulates: each frame multiplies the current scale by
-        // this frame's ratio instead of replacing it (read from the
-        // latest reducer state so the chain compounds across frames).
-        // Capped at [0.2, 2] to match the slider's range.
+      const current = calibRef.current;
+      let nextScale = current.scale;
+      let nextRoll = current.roll;
+
+      if (lastDist.current !== null && lastDist.current > 0) {
         const ratio = dist / lastDist.current;
-        const next = Math.max(0.2, Math.min(2, calibration.scale * ratio));
-        dispatch({ type: 'set', field: 'scale', value: next });
+        nextScale = clamp(current.scale * ratio, 0.2, 2);
+        dispatch({ type: 'set', field: 'scale', value: nextScale });
       }
       if (lastAngle.current !== null) {
-        const delta = angle - lastAngle.current;
-        dispatch({ type: 'set', field: 'yaw', value: delta });
+        let delta = angle - lastAngle.current;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        // Twist adjusts road-tilt (roll) so rims stay aligned naturally without vanishing edge-on.
+        nextRoll = clamp(current.roll + delta, -45, 45);
+        dispatch({ type: 'set', field: 'roll', value: nextRoll });
       }
+
+      calibRef.current = { ...current, scale: nextScale, roll: nextRoll };
       lastDist.current = dist;
       lastAngle.current = angle;
     },
-    [dispatch, calibration.scale],
+    [dispatch],
   );
 
-  const onTouchEnd = useCallback(() => {
-    lastDist.current = null;
-    lastAngle.current = null;
+  const onTouchEnd = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length < 2) {
+      lastDist.current = null;
+      lastAngle.current = null;
+    }
+    if (e.touches.length === 0) {
+      isPinching.current = false;
+      activePointers.current.clear();
+    }
   }, []);
 
   return (
     <div
-      className="absolute inset-0 z-10 touch-none"
+      className="absolute inset-0 z-10 cursor-grab touch-none active:cursor-grabbing"
       aria-hidden="true"
       tabIndex={-1}
       onPointerDown={onDown}
       onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
       onWheel={onWheel}
+      onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
     />
   );
 }

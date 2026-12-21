@@ -12,7 +12,7 @@ export function BackButton() {
     <Link
       href="/"
       aria-label="Volver al inicio"
-      className="inline-flex items-center justify-center rounded-full bg-black/40 p-2 text-text-primary backdrop-blur transition-colors hover:bg-black/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-black/50 text-text-primary backdrop-blur transition-colors hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
     >
       <svg
         width="20"

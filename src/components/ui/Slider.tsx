@@ -12,7 +12,12 @@ type Props = {
 export function Slider({ label, value, min, max, step, onChange, inputRef }: Props) {
   return (
     <label className="block">
-      <span className="text-xs text-text-muted">{label}</span>
+      <div className="mb-0.5 flex items-center justify-between gap-2 text-xs">
+        <span className="text-text-muted">{label}</span>
+        <span className="font-medium tabular-nums text-text-primary">
+          {value.toFixed(step >= 1 ? 0 : 2)}
+        </span>
+      </div>
       <input
         ref={inputRef}
         type="range"
@@ -22,9 +27,8 @@ export function Slider({ label, value, min, max, step, onChange, inputRef }: Pro
         step={step}
         onChange={(e) => onChange(Number(e.target.value))}
         aria-label={label}
-        className="w-full accent-accent-primary"
+        className="h-7 w-full cursor-pointer accent-accent-primary"
       />
-      <span className="text-xs">{value.toFixed(step >= 1 ? 0 : 2)}</span>
     </label>
   );
 }

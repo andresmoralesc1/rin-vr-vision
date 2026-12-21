@@ -6,6 +6,5 @@ const nextConfig = {
   // dynamic paths the cost outweighs the safety (Route cast pattern fights
   // the data-driven nav). Re-enable once routes are fully literal.
   experimental: { typedRoutes: false },
-  images: { remotePatterns: [{ protocol: 'https', hostname: 'images.pexels.com' }] },
 };
 export default nextConfig;

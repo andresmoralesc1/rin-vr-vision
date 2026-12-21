@@ -1,37 +1,76 @@
 type LogoProps = { size?: number; className?: string };
 
-// Minimal wheel mark: outer rim + 5 spokes + hub. 5-spoke chosen so the
-// rotated spokes don't visually align with horizontal/vertical edges.
+/**
+ * Rin VR Vision emblem: minimalist luxury-automotive monogram fusing a
+ * CNC-forged wheel barrel and four tapered V-spokes with an aerodynamic
+ * panoramic VR visor silhouette in `currentColor`, accented by a restrained
+ * sapphire cobalt optical horizon and centerlock core.
+ */
 export function Logo({ size = 28, className = '' }: LogoProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 32 32"
+      viewBox="0 0 40 40"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden="true"
     >
-      <circle cx="16" cy="16" r="14" stroke="currentColor" strokeWidth="2" />
-      <circle cx="16" cy="16" r="3.5" fill="currentColor" />
-      {[0, 1, 2, 3, 4].map((i) => {
-        const angle = (i * 72 - 90) * (Math.PI / 180);
-        const x2 = 16 + Math.cos(angle) * 11;
-        const y2 = 16 + Math.sin(angle) * 11;
-        return (
-          <line
-            key={i}
-            x1={16}
-            y1={16}
-            x2={x2}
-            y2={y2}
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        );
-      })}
+      {/* Outer machined rim barrel arcs with crisp chamfered waist openings */}
+      <path
+        d="M5.3 14.2A15.8 15.8 0 0 1 34.7 14.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="butt"
+      />
+      <path
+        d="M34.7 25.8A15.8 15.8 0 0 1 5.3 25.8"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="butt"
+      />
+
+      {/* Subtle concentric CNC inner lip */}
+      <path
+        d="M7.85 14.6A13.3 13.3 0 0 1 32.15 14.6"
+        stroke="currentColor"
+        strokeWidth="0.7"
+        strokeOpacity="0.3"
+        strokeLinecap="butt"
+      />
+      <path
+        d="M32.15 25.4A13.3 13.3 0 0 1 7.85 25.4"
+        stroke="currentColor"
+        strokeWidth="0.7"
+        strokeOpacity="0.3"
+        strokeLinecap="butt"
+      />
+
+      {/* Sculpted CNC-forged V-spokes (upper & mirrored lower pairs) */}
+      <path
+        d="M10.1 8.2L12.6 6.6L17.5 14.7L15.5 14.9ZM29.9 8.2L27.4 6.6L22.5 14.7L24.5 14.9ZM10.1 31.8L12.6 33.4L17.5 25.3L15.5 25.1ZM29.9 31.8L27.4 33.4L22.5 25.3L24.5 25.1Z"
+        fill="currentColor"
+      />
+
+      {/* Aerodynamic panoramic VR visor silhouette */}
+      <path
+        d="M7.2 14.9Q20 13.9 32.8 14.9Q37.6 15.3 37.6 19.6V20.4Q37.6 24.9 32.6 24.9H25.2Q23 24.9 21.8 23.6Q20 22 18.2 23.6Q17 24.9 14.8 24.9H7.4Q2.4 24.9 2.4 20.4V19.6Q2.4 15.3 7.2 14.9Z"
+        fill="currentColor"
+        fillOpacity="0.06"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+
+      {/* Restrained sapphire optical horizon & centerlock core */}
+      <path
+        d="M7.4 19.3H14.4M25.6 19.3H32.6"
+        stroke="#3B82F6"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <circle cx="20" cy="19.3" r="2.2" fill="#3B82F6" />
     </svg>
   );
 }

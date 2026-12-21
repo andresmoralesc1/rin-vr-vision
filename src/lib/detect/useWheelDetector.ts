@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   detectWheel,
-  disposeDetector,
   loadDetector,
   type WheelAnchor,
 } from './wheelDetector';
@@ -30,7 +29,8 @@ type Options = {
  *     + tflite), then begins a `setInterval` poll loop.
  *   - `stop()` halts the loop AND cancels an in-flight load, so a
  *     second `start()` mid-load can't leak a duplicate interval.
- *   - The hook disposes on unmount even if `stop()` wasn't called.
+ *   - Unmount clears the interval while leaving the shared singleton
+ *     alive for continuous tracking or subsequent scans.
  */
 export function useWheelDetector(
   videoRef: RefObject<HTMLVideoElement | null>,
@@ -99,7 +99,6 @@ export function useWheelDetector(
     return () => {
       startingRef.current = false;
       if (tickRef.current) clearInterval(tickRef.current);
-      void disposeDetector();
     };
   }, []);
 

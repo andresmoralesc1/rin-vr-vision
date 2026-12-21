@@ -5,10 +5,10 @@ import { CalibrationProvider } from '@/lib/calibration/context';
 export const metadata: Metadata = {
   title: 'Rin VR Vision · Probador AR de rines',
   description:
-    'Apuntá la cámara a tu auto, elegí entre varios rines y previsualizá el acabado en realidad aumentada. Sin descargas.',
+    'Apunta la cámara a tu auto o sube una foto, elige entre 10 diseños 3D y 14 acabados PBR en realidad aumentada. Sin descargas.',
   openGraph: {
     title: 'Rin VR Vision · Probador AR de rines',
-    description: 'Apuntá la cámara y elegí tu próximo rin.',
+    description: 'Prueba 10 diseños 3D en 14 acabados metálicos sobre tu auto en AR.',
     type: 'website',
     locale: 'es_CO',
     url: 'https://rin.andresmorales.com.co/app',

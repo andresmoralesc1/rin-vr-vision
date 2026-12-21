@@ -3,10 +3,17 @@ import type { RefObject } from 'react';
 import { BackButton } from './BackButton';
 import { DetectButton } from './DetectButton';
 
+import type { WheelAnchor } from '@/lib/detect/wheelDetector';
+
 type Props = {
   videoRef: RefObject<HTMLVideoElement | null>;
   onSettingsClick: () => void;
   settingsOpen: boolean;
+  onDetected?: (anchor: WheelAnchor) => void;
+  /** Optional static-image detection callback for photo/demo modes. */
+  onDetectImage?: () => void;
+  /** True while scanning a static image. */
+  detectingImage?: boolean;
 };
 
 /**
@@ -16,19 +23,32 @@ type Props = {
  *  - Auto-detect trigger (delegated to DetectButton).
  *  - Settings gear, which opens the calibration sheet.
  */
-export function TopBar({ videoRef, onSettingsClick, settingsOpen }: Props) {
+export function TopBar({
+  videoRef,
+  onSettingsClick,
+  settingsOpen,
+  onDetected,
+  onDetectImage,
+  detectingImage = false,
+}: Props) {
   return (
-    <div className="absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3 pt-3">
+    <div className="pt-safe absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 px-3">
       <BackButton />
 
-      <DetectButton videoRef={videoRef} />
+      <DetectButton
+        videoRef={videoRef}
+        onDetected={onDetected}
+        onDetectImage={onDetectImage}
+        detectingImage={detectingImage}
+      />
 
       <button
+        type="button"
         onClick={onSettingsClick}
         aria-label="Ajustes de calibración"
         aria-haspopup="dialog"
         aria-expanded={settingsOpen}
-        className="inline-flex items-center justify-center rounded-full bg-black/40 p-2 text-text-primary backdrop-blur transition-colors hover:bg-black/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-black/50 text-text-primary backdrop-blur transition-colors hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3" />

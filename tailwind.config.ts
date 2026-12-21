@@ -11,6 +11,8 @@ const config: Config = {
         'text-primary': tokens.colors.text.primary,
         'text-muted': tokens.colors.text.muted,
         'accent-primary': tokens.colors.accent.primary,
+        'accent-solid': tokens.colors.accent.solid,
+        'accent-solid-hover': tokens.colors.accent.solidHover,
         'accent-success': tokens.colors.accent.success,
         'accent-warning': tokens.colors.accent.warning,
         'accent-danger': tokens.colors.accent.danger,

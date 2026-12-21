@@ -5,8 +5,8 @@ import { GestureHints } from './GestureHints';
 describe('GestureHints', () => {
   it('renders the three gesture labels', () => {
     const { getByText } = render(<GestureHints />);
-    expect(getByText(/arrastrá/)).toBeInTheDocument();
-    expect(getByText(/pellizcá/)).toBeInTheDocument();
-    expect(getByText('girá')).toBeInTheDocument();
+    expect(getByText(/arrastra/)).toBeInTheDocument();
+    expect(getByText(/pellizca/)).toBeInTheDocument();
+    expect(getByText('gira')).toBeInTheDocument();
   });
 });

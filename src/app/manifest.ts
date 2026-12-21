@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Rin VR Vision',
     short_name: 'Rin VR',
-    description: 'Probá rines en AR desde tu celular.',
+    description: 'Prueba rines en AR desde tu celular.',
     theme_color: tokens.colors.accent.primary,
     background_color: tokens.colors.bg.primary,
     display: 'standalone',

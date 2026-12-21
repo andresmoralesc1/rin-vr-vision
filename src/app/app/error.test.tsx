@@ -16,7 +16,7 @@ describe('/app error boundary', () => {
       </ErrorBoundary>,
     );
     expect(getByRole('alert')).toBeInTheDocument();
-    expect(getByText(/Algo explot/i)).toBeInTheDocument();
+    expect(getByText(/Algo sali/i)).toBeInTheDocument();
   });
 
   it('renders Reintentar and Ir al inicio buttons', () => {

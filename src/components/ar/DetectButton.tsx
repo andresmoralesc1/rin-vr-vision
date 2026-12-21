@@ -1,6 +1,7 @@
 'use client';
 import dynamic from 'next/dynamic';
 import { useState, type RefObject } from 'react';
+import type { WheelAnchor } from '@/lib/detect/wheelDetector';
 
 // Lazy-load: the panel pulls in MediaPipe (~9 MB WASM + tflite). Only
 // fetch when the user actually presses the button.
@@ -9,20 +10,43 @@ const WheelDetectorPanel = dynamic(() => import('./WheelDetectorPanel'), {
   loading: () => null,
 });
 
-type Props = { videoRef: RefObject<HTMLVideoElement | null> };
+type Props = {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  onDetected?: (anchor: WheelAnchor) => void;
+  /** Optional static-image handler for photo/demo modes where videoRef is null. */
+  onDetectImage?: () => void;
+  /** Loading flag for static-image detection mode. */
+  detectingImage?: boolean;
+};
 
-export function DetectButton({ videoRef }: Props) {
+export function DetectButton({
+  videoRef,
+  onDetected,
+  onDetectImage,
+  detectingImage = false,
+}: Props) {
   const [active, setActive] = useState(false);
+  const isImageMode = Boolean(onDetectImage);
+  const isBusy = isImageMode ? detectingImage : active;
+
   return (
     <>
       <button
-        onClick={() => setActive((a) => !a)}
-        aria-pressed={active}
+        type="button"
+        onClick={() => {
+          if (onDetectImage) {
+            onDetectImage();
+          } else {
+            setActive((a) => !a);
+          }
+        }}
+        disabled={isImageMode && detectingImage}
+        aria-pressed={isBusy}
         aria-label="Detectar rueda automáticamente"
-        className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-          active
+        className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold backdrop-blur transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary disabled:opacity-70 ${
+          isBusy
             ? 'bg-accent-warning text-black'
-            : 'bg-white/10 text-text-primary hover:bg-white/20'
+            : 'bg-black/50 text-text-primary hover:bg-black/70'
         }`}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -33,11 +57,12 @@ export function DetectButton({ videoRef }: Props) {
           <line x1="2" y1="12" x2="5" y2="12" />
           <line x1="19" y1="12" x2="22" y2="12" />
         </svg>
-        {active ? 'Detectando…' : 'Auto'}
+        {isBusy ? 'Detectando…' : 'Auto'}
       </button>
-      {active && (
+      {!isImageMode && active && (
         <WheelDetectorPanel
           videoRef={videoRef}
+          onDetected={onDetected}
           onDone={() => setActive(false)}
         />
       )}

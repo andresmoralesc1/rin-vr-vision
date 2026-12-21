@@ -1,21 +1,14 @@
 /**
- * MediaPipe-based wheel detector.
+ * MediaPipe-based car & dual-wheel detector.
  *
  * Pipeline (browser-only):
  *   1. `loadDetector()` resolves the WASM runtime + downloads the
  *      EfficientDet-Lite0 model once, then caches the detector.
- *   2. `detectWheel(detector, video)` runs the detector on the current
- *      `<video>` frame and returns the most likely wheel anchor.
- *
- * EfficientDet does not have a `wheel` class — we look for `car` and
- * apply a simple geometric heuristic to estimate the wheel position
- * inside the car bounding box (bottom quadrant of the bbox). This is
- * good enough for an initial anchor; the user can drag/pinch to
- * refine afterwards.
- *
- * Bundle: lazy-loaded via `next/dynamic` from `WheelDetectorPanel` so
- * the WASM + tflite (~9 MB) only downloads when the user opens the
- * detector, not on first paint of `/app`.
+ *   2. `detectWheel(detector, video)` runs detection on the current
+ *      `<video>` frame and projects both front and rear wheel anchors
+ *      inside the detected car bounding box.
+ *   3. `detectWheelInImage(image)` runs detection on an uploaded static
+ *      car photo by drawing it to an offscreen canvas.
  */
 
 import {
@@ -23,21 +16,47 @@ import {
   ObjectDetector,
   type Detection,
 } from '@mediapipe/tasks-vision';
+import { refineWheelsFromImageData } from '@/lib/detect/wheelRefine';
 
 const WASM_BASE =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 
-/** Normalized wheel position in the camera frame (0..1 each axis). */
-export type WheelAnchor = {
+export type NormalizedBox = {
   x: number;
   y: number;
-  /** Approximate radius in normalized units (relative to frame width). */
+  width: number;
+  height: number;
+};
+
+/** Normalized wheel position in the camera/image frame (0..1 each axis). */
+export type WheelAnchor = {
+  /** Center X between front and rear wheel (or single wheel anchor). */
+  x: number;
+  /** Wheel axle Y coordinate (0 = top, 1 = bottom). */
+  y: number;
+  /** Approximate wheel radius in normalized units (relative to frame width). */
   radius: number;
-  /** 0..1 detector confidence. UI can drop below 0.3. */
+  /** 0..1 detector confidence. UI can drop below 0.35. */
   confidence: number;
   source: 'detected' | 'fallback';
+  /** Optional detected front wheel coordinate (0..1). */
+  frontWheel?: { x: number; y: number };
+  /** Optional detected rear wheel coordinate (0..1). */
+  rearWheel?: { x: number; y: number };
+  /** Normalized wheelbase distance between front and rear wheels (0..1). */
+  wheelSpacing?: number;
+  /** Optional car bounding box for visual AR tracking reticle overlay. */
+  carBox?: NormalizedBox;
+  /** Optional CV-estimated 3/4 yaw angle in degrees. */
+  yawDeg?: number;
+  /** Optional CV-estimated road axle roll angle in degrees. */
+  rollDeg?: number;
+  /** Optional CV-estimated rear/far wheel relative scale. */
+  rearScale?: number;
+  /** Optional projected wheel ellipse ratio (rx / ry) for visual reticle. */
+  ellipseRatio?: number;
 };
 
 let cachedDetector: ObjectDetector | null = null;
@@ -48,20 +67,24 @@ export async function loadDetector(): Promise<ObjectDetector> {
   if (cachedPromise) return cachedPromise;
 
   cachedPromise = (async () => {
-    const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
-    const detector = await ObjectDetector.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: MODEL_URL },
-      scoreThreshold: 0.4,
-      runningMode: 'VIDEO',
-    });
-    cachedDetector = detector;
-    return detector;
+    try {
+      const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+      const detector = await ObjectDetector.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_URL },
+        scoreThreshold: 0.35,
+        runningMode: 'VIDEO',
+      });
+      cachedDetector = detector;
+      return detector;
+    } catch (err) {
+      cachedPromise = null;
+      throw err;
+    }
   })();
 
   return cachedPromise;
 }
 
-/** Free WASM/model memory. Safe to call multiple times. */
 export async function disposeDetector(): Promise<void> {
   if (cachedDetector) {
     cachedDetector.close();
@@ -70,50 +93,157 @@ export async function disposeDetector(): Promise<void> {
   cachedPromise = null;
 }
 
-/**
- * Find the best `car` detection above the score threshold, then
- * project a wheel anchor into the bottom-front quadrant of its bbox.
- *
- * Returns `null` when no car is visible — caller is expected to leave
- * the calibration untouched and surface a "no se detectó auto" hint.
- */
+let refineCanvas: HTMLCanvasElement | null = null;
+
+function extractRefinedImageData(
+  source: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
+  width: number,
+  height: number,
+): { imageData: ImageData; scale: number } | null {
+  if (typeof document === 'undefined' || width <= 0 || height <= 0) return null;
+  const maxW = 360;
+  const scale = width > maxW ? maxW / width : 1;
+  const rw = Math.max(48, Math.round(width * scale));
+  const rh = Math.max(32, Math.round(height * scale));
+  if (!refineCanvas) refineCanvas = document.createElement('canvas');
+  if (refineCanvas.width !== rw) refineCanvas.width = rw;
+  if (refineCanvas.height !== rh) refineCanvas.height = rh;
+  const ctx = refineCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(source, 0, 0, rw, rh);
+    return { imageData: ctx.getImageData(0, 0, rw, rh), scale };
+  } catch {
+    return null;
+  }
+}
+
+function buildAnchorFromDetection(
+  car: Detection,
+  width: number,
+  height: number,
+  source?: HTMLVideoElement | HTMLCanvasElement | HTMLImageElement,
+): WheelAnchor | null {
+  const bbox = car.boundingBox;
+  if (!bbox) return null;
+
+  const boxX = bbox.originX / width;
+  const boxY = bbox.originY / height;
+  const boxW = bbox.width / width;
+  const boxH = bbox.height / height;
+
+  // Baseline heuristic prior inside the car bounding box
+  let frontX = boxX + boxW * 0.23;
+  let frontY = boxY + boxH * 0.76;
+  let rearX = boxX + boxW * 0.77;
+  let rearY = boxY + boxH * 0.76;
+  let radius = Math.min(bbox.width * 0.145, bbox.height * 0.34) / width;
+  let confidence = bestCarScore(car);
+  let yawDeg: number | undefined;
+  let rollDeg: number | undefined;
+  let rearScale: number | undefined;
+  let ellipseRatio: number | undefined;
+
+  // Refine hub centers, true radius, and 3/4 ellipse pose against real image pixels
+  if (source) {
+    const sample = extractRefinedImageData(source, width, height);
+    if (sample) {
+      const refined = refineWheelsFromImageData(sample.imageData, {
+        x: bbox.originX * sample.scale,
+        y: bbox.originY * sample.scale,
+        width: bbox.width * sample.scale,
+        height: bbox.height * sample.scale,
+      });
+      if (refined) {
+        frontX = refined.frontWheel.cx;
+        frontY = refined.frontWheel.cy;
+        rearX = refined.rearWheel.cx;
+        rearY = refined.rearWheel.cy;
+        const avgR =
+          (refined.frontWheel.ry + refined.rearWheel.ry + refined.frontWheel.rx + refined.rearWheel.rx) /
+          4;
+        // Convert vertical/normalized radius back to frame-width relative units
+        radius = Math.max(0.035, Math.min(0.22, avgR));
+        yawDeg = refined.pose.yawDeg;
+        rollDeg = refined.pose.rollDeg;
+        rearScale = refined.pose.rearScale;
+        const fRatio = refined.frontWheel.ry > 0 ? refined.frontWheel.rx / refined.frontWheel.ry : 1;
+        ellipseRatio = Math.max(0.55, Math.min(1.05, fRatio));
+        confidence = Math.min(0.99, confidence * 0.75 + refined.featureConfidence * 0.35);
+      }
+    }
+  }
+
+  const centerX = (frontX + rearX) * 0.5;
+  const centerY = (frontY + rearY) * 0.5;
+  const wheelSpacing = Math.max(0.18, rearX - frontX);
+
+  return {
+    x: centerX,
+    y: centerY,
+    radius,
+    confidence,
+    source: 'detected',
+    frontWheel: { x: frontX, y: frontY },
+    rearWheel: { x: rearX, y: rearY },
+    wheelSpacing,
+    carBox: { x: boxX, y: boxY, width: boxW, height: boxH },
+    ...(yawDeg !== undefined ? { yawDeg } : {}),
+    ...(rollDeg !== undefined ? { rollDeg } : {}),
+    ...(rearScale !== undefined ? { rearScale } : {}),
+    ...(ellipseRatio !== undefined ? { ellipseRatio } : {}),
+  };
+}
+
+let lastTimestampMs = 0;
+function nextTimestampMs(): number {
+  const now = Math.floor(performance.now());
+  lastTimestampMs = now > lastTimestampMs ? now : lastTimestampMs + 1;
+  return lastTimestampMs;
+}
+
 export function detectWheel(detector: ObjectDetector, video: HTMLVideoElement): WheelAnchor | null {
   const width = video.videoWidth;
   const height = video.videoHeight;
   if (width === 0 || height === 0) return null;
 
-  const result = detector.detectForVideo(video, performance.now());
+  const result = detector.detectForVideo(video, nextTimestampMs());
   const car = pickBestCar(result.detections);
   if (!car) return null;
 
-  const bbox = car.boundingBox;
-  if (!bbox) return null;
-
-  // Heuristic: the front wheel sits in the lower-front portion of the
-  // visible car silhouette. For a left-facing car that is the bottom
-  // LEFT quadrant; for right-facing, bottom RIGHT. Without an
-  // orientation signal we default to the bottom-center and let the
-  // user nudge.
-  // ponytail: orientation detection deferred — user can drag. Add when
-  // we ship a "front wheel" / "rear wheel" toggle.
-  const cx = bbox.originX + bbox.width * 0.5;
-  const cy = bbox.originY + bbox.height * 0.78;
-  const radius = Math.min(bbox.width, bbox.height) * 0.22;
-
-  return {
-    x: cx / width,
-    y: cy / height,
-    radius: radius / width,
-    confidence: bestCarScore(car),
-    source: 'detected',
-  };
+  return buildAnchorFromDetection(car, width, height, video);
 }
+
+/**
+ * Run car/wheel detection against a static `<img>` (uploaded photo or studio demo).
+ */
+export async function detectWheelInImage(img: HTMLImageElement): Promise<WheelAnchor | null> {
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  if (width === 0 || height === 0) return null;
+
+  const detector = await loadDetector();
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const result = detector.detectForVideo(canvas, nextTimestampMs());
+  const car = pickBestCar(result.detections);
+  if (!car) return null;
+
+  return buildAnchorFromDetection(car, width, height, canvas);
+}
+
+const VEHICLE_CLASSES = new Set(['car', 'truck', 'bus']);
 
 function pickBestCar(detections: Detection[]): Detection | null {
   let best: Detection | null = null;
   for (const d of detections) {
-    const isCar = d.categories?.some((c) => c.categoryName === 'car');
-    if (!isCar) continue;
+    const isVehicle = d.categories?.some((c) => VEHICLE_CLASSES.has(c.categoryName));
+    if (!isVehicle) continue;
     const score = bestCarScore(d);
     if (!best || score > bestCarScore(best)) best = d;
   }
@@ -121,6 +251,60 @@ function pickBestCar(detections: Detection[]): Detection | null {
 }
 
 function bestCarScore(d: Detection): number {
-  const cat = d.categories?.find((c) => c.categoryName === 'car');
+  const cat = d.categories?.find((c) => VEHICLE_CLASSES.has(c.categoryName));
   return cat?.score ?? 0;
+}
+
+/**
+ * Remaps normalized MediaPipe coordinates from the natural image/video frame
+ * into the rendered viewport box after CSS `object-cover` or `object-contain`.
+ */
+export function mapAnchorToViewport(
+  anchor: WheelAnchor,
+  sourceWidth: number,
+  sourceHeight: number,
+  viewWidth: number,
+  viewHeight: number,
+  contain: boolean,
+): WheelAnchor {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) {
+    return anchor;
+  }
+
+  const fitScale = contain
+    ? Math.min(viewWidth / sourceWidth, viewHeight / sourceHeight)
+    : Math.max(viewWidth / sourceWidth, viewHeight / sourceHeight);
+  const renderedW = sourceWidth * fitScale;
+  const renderedH = sourceHeight * fitScale;
+  const offsetX = (viewWidth - renderedW) / 2;
+  const offsetY = (viewHeight - renderedH) / 2;
+
+  const mapX = (nx: number) => (nx * renderedW + offsetX) / viewWidth;
+  const mapY = (ny: number) => (ny * renderedH + offsetY) / viewHeight;
+  const mapW = (nw: number) => (nw * renderedW) / viewWidth;
+  const mapH = (nh: number) => (nh * renderedH) / viewHeight;
+
+  return {
+    ...anchor,
+    x: mapX(anchor.x),
+    y: mapY(anchor.y),
+    radius: mapW(anchor.radius),
+    ...(anchor.wheelSpacing !== undefined ? { wheelSpacing: mapW(anchor.wheelSpacing) } : {}),
+    ...(anchor.frontWheel
+      ? { frontWheel: { x: mapX(anchor.frontWheel.x), y: mapY(anchor.frontWheel.y) } }
+      : {}),
+    ...(anchor.rearWheel
+      ? { rearWheel: { x: mapX(anchor.rearWheel.x), y: mapY(anchor.rearWheel.y) } }
+      : {}),
+    ...(anchor.carBox
+      ? {
+          carBox: {
+            x: mapX(anchor.carBox.x),
+            y: mapY(anchor.carBox.y),
+            width: mapW(anchor.carBox.width),
+            height: mapH(anchor.carBox.height),
+          },
+        }
+      : {}),
+  };
 }
