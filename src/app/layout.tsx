@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Metadata, Viewport } from 'next';
 import { Manrope } from 'next/font/google';
+import { PWAShell } from '@/components/pwa/PWAShell';
 import '../styles/globals.css';
 
 const manrope = Manrope({
@@ -23,6 +24,18 @@ export const metadata: Metadata = {
   },
   description:
     'Visualiza 10 diseños de rines 3D en 14 acabados metálicos sobre tu auto en realidad aumentada, con comparador Antes y Después directo desde tu navegador.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Rin VR',
+  },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: '/apple-touch-icon.png',
+  },
   openGraph: {
     type: 'website',
     locale: 'es_CO',
@@ -44,6 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Saltar al contenido
         </a>
         {children}
+        <PWAShell />
       </body>
     </html>
   );

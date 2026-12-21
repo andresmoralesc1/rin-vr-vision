@@ -31,10 +31,17 @@ import { SplitCompareSlider } from '@/components/ar/SplitCompareSlider';
 import { TopBar } from '@/components/ar/TopBar';
 import { TwoTapAligner, type TwoTapResult } from '@/components/ar/TwoTapAligner';
 import { Logo } from '@/components/ui/Logo';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
+import { DEMO_CARS, getDemoCar, type DemoCarId } from '@/lib/rims/demoCars';
+import {
+  isReelRecordingSupported,
+  recordComparisonReel,
+  type ReelRecorderHandle,
+} from '@/lib/capture/reelRecorder';
 import { mapAnchorToViewport, type WheelAnchor } from '@/lib/detect/wheelDetector';
 import { WheelPoseSmoother } from '@/lib/detect/oneEuroFilter';
 
-import studioCarBackdrop from '@/assets/images/gallery_ar_workshop_1797737200411.jpg';
+const STUDIO_ENTRY_BG = getDemoCar('coupe').image;
 
 const RimViewer = dynamic(
   () => import('@/components/ar/RimViewer').then((m) => m.RimViewer),
@@ -70,7 +77,7 @@ const STUDIO_PRESETS: Record<
 
 export function CameraStage({ children }: { children?: React.ReactNode }) {
   const { status, stream, error, request, stop } = useCamera();
-  const { calibration, dispatch } = useCalibration();
+  const { calibration, dispatch, canUndo, canRedo, undo, redo } = useCalibration();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
@@ -88,12 +95,15 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
   const [alignMode, setAlignMode] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [studioPreset, setStudioPreset] = useState<StudioPreset>('taller');
+  const [demoCarId, setDemoCarId] = useState<DemoCarId>('coupe');
   const [customGlbUrl, setCustomGlbUrl] = useState<string | null>(null);
   const [customGlbName, setCustomGlbName] = useState<string | null>(null);
   const [peekOriginal, setPeekOriginal] = useState(false);
   const [photoContain, setPhotoContain] = useState(true);
   const [demoContain, setDemoContain] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
+  const [recordingReel, setRecordingReel] = useState(false);
+  const [reelSupported, setReelSupported] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
@@ -103,8 +113,11 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
   const reticleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peekStartRef = useRef<{ x: number; y: number } | null>(null);
+  const reelRecorderRef = useRef<ReelRecorderHandle | null>(null);
   const smootherRef = useRef<WheelPoseSmoother>(new WheelPoseSmoother());
   const trackingPrevRef = useRef<{ x: number; wheelSpacing: number } | null>(null);
+
+  const activeDemoCar = useMemo(() => getDemoCar(demoCarId), [demoCarId]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -118,10 +131,11 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     reticleTimerRef.current = setTimeout(() => setDetectedAnchor(null), 2800);
   }, []);
 
-  // Load saved looks, HTTPS state, and optional shared URL configuration on mount.
+  // Load saved looks, HTTPS state, reel support, and optional shared URL configuration on mount.
   useEffect(() => {
     setSavedLooks(loadSavedLooks());
     setIsHttps(isHttpsContext());
+    setReelSupported(isReelRecordingSupported());
     const shared = parseCalibrationFromQuery(window.location.search);
     if (Object.keys(shared).length > 0) {
       dispatch({ type: 'prefill', partial: shared });
@@ -141,6 +155,17 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         return;
       }
       const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && key === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
       if (key === 'h') {
         setDockCollapsed((c) => !c);
       } else if (key === 'r') {
@@ -167,7 +192,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [mode, dispatch, calibration.spin, calibration.x, calibration.y]);
+  }, [mode, dispatch, undo, redo, calibration.spin, calibration.x, calibration.y]);
 
   // Clean up local blob GLB object URL on change/unmount.
   useEffect(() => {
@@ -209,9 +234,9 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       clearTimeout(first);
       if (interval) clearInterval(interval);
     };
-  }, [mode, photoUrl, studioPreset, sampleSceneLight]);
+  }, [mode, photoUrl, studioPreset, demoCarId, sampleSceneLight]);
 
-  // Continuous 1€-smoothed vehicle tracking when "Seguir" is enabled in live camera mode.
+  // Continuous 1€-smoothed vehicle tracking synced to real video frames when "Seguir" is enabled.
   useEffect(() => {
     if (mode !== 'camera' || !tracking) {
       smootherRef.current.reset();
@@ -219,70 +244,96 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       return;
     }
     let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let rafId = 0;
+    let rvfcId = 0;
+    let lastDetectAt = 0;
+    const MIN_DETECT_MS = 140;
+
+    type VideoWithRvfc = HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
 
     (async () => {
       try {
         const { loadDetector, detectWheel } = await import('@/lib/detect/wheelDetector');
         const detector = await loadDetector();
         if (cancelled) return;
-        timer = setInterval(() => {
-          const video = videoRef.current;
-          if (!video || video.readyState < 2) return;
-          try {
-            const rawAnchor = detectWheel(detector, video);
-            if (rawAnchor && rawAnchor.confidence >= 0.4) {
-              const anchor = mapAnchorToViewport(
-                rawAnchor,
-                video.videoWidth,
-                video.videoHeight,
-                video.clientWidth,
-                video.clientHeight,
-                false,
-              );
-              const rawX = anchor.x * 2 - 1;
-              const rawY = anchor.y * 2 - 1;
-              const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-              const vpWidth =
-                vpHeight * (Math.max(1, video.clientWidth) / Math.max(1, video.clientHeight));
-              const rawScale = Math.max(0.2, Math.min(2, (anchor.radius * 2 * vpWidth) / 1.67));
-              const rawSpacing =
-                anchor.wheelSpacing !== undefined
-                  ? Math.max(0.18, Math.min(0.9, anchor.wheelSpacing))
-                  : (trackingPrevRef.current?.wheelSpacing ?? 0.52);
 
-              const prev = trackingPrevRef.current;
-              // Reject wild single-frame jumps from background passing cars.
-              if (prev && Math.abs(rawX - prev.x) > 0.75 && anchor.confidence < 0.65) {
-                return;
+        const processFrame = () => {
+          if (cancelled) return;
+          const now = performance.now();
+          const video = videoRef.current as VideoWithRvfc | null;
+
+          if (video && video.readyState >= 2 && now - lastDetectAt >= MIN_DETECT_MS) {
+            lastDetectAt = now;
+            try {
+              const rawAnchor = detectWheel(detector, video);
+              if (rawAnchor && rawAnchor.confidence >= 0.4) {
+                const anchor = mapAnchorToViewport(
+                  rawAnchor,
+                  video.videoWidth,
+                  video.videoHeight,
+                  video.clientWidth,
+                  video.clientHeight,
+                  false,
+                );
+                const rawX = anchor.x * 2 - 1;
+                const rawY = anchor.y * 2 - 1;
+                const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
+                const vpWidth =
+                  vpHeight * (Math.max(1, video.clientWidth) / Math.max(1, video.clientHeight));
+                const rawScale = Math.max(0.2, Math.min(2, (anchor.radius * 2 * vpWidth) / 1.67));
+                const rawSpacing =
+                  anchor.wheelSpacing !== undefined
+                    ? Math.max(0.18, Math.min(0.9, anchor.wheelSpacing))
+                    : (trackingPrevRef.current?.wheelSpacing ?? 0.52);
+
+                const prev = trackingPrevRef.current;
+                // Reject wild single-frame jumps from background passing cars.
+                if (!(prev && Math.abs(rawX - prev.x) > 0.75 && anchor.confidence < 0.65)) {
+                  const smoothed = smootherRef.current.update(
+                    { x: rawX, y: rawY, scale: rawScale, wheelSpacing: rawSpacing },
+                    now / 1000,
+                  );
+                  trackingPrevRef.current = { x: smoothed.x, wheelSpacing: smoothed.wheelSpacing };
+
+                  dispatch({
+                    type: 'autoCalibrate',
+                    x: smoothed.x,
+                    y: smoothed.y,
+                    scale: smoothed.scale,
+                    confidence: anchor.confidence,
+                    wheelSpacing: smoothed.wheelSpacing,
+                    dualMode: true,
+                    ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
+                    ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
+                    ...(anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
+                      ? { yaw: anchor.yawDeg }
+                      : {}),
+                  });
+                  setDetectedAnchor(anchor);
+                }
               }
-
-              const smoothed = smootherRef.current.update(
-                { x: rawX, y: rawY, scale: rawScale, wheelSpacing: rawSpacing },
-                performance.now() / 1000,
-              );
-              trackingPrevRef.current = { x: smoothed.x, wheelSpacing: smoothed.wheelSpacing };
-
-              dispatch({
-                type: 'autoCalibrate',
-                x: smoothed.x,
-                y: smoothed.y,
-                scale: smoothed.scale,
-                confidence: anchor.confidence,
-                wheelSpacing: smoothed.wheelSpacing,
-                dualMode: true,
-                ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
-                ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
-                ...(anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
-                  ? { yaw: anchor.yawDeg }
-                  : {}),
-              });
-              setDetectedAnchor(anchor);
+            } catch {
+              // Skip single failed frame silently.
             }
-          } catch {
-            // Skip single failed frame silently.
           }
-        }, 320);
+
+          const nextVideo = videoRef.current as VideoWithRvfc | null;
+          if (nextVideo?.requestVideoFrameCallback) {
+            rvfcId = nextVideo.requestVideoFrameCallback(processFrame);
+          } else {
+            rafId = requestAnimationFrame(processFrame);
+          }
+        };
+
+        const initialVideo = videoRef.current as VideoWithRvfc | null;
+        if (initialVideo?.requestVideoFrameCallback) {
+          rvfcId = initialVideo.requestVideoFrameCallback(processFrame);
+        } else {
+          rafId = requestAnimationFrame(processFrame);
+        }
       } catch {
         if (!cancelled) {
           setTracking(false);
@@ -293,7 +344,11 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
     return () => {
       cancelled = true;
-      if (timer) clearInterval(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+      const video = videoRef.current as VideoWithRvfc | null;
+      if (rvfcId && video?.cancelVideoFrameCallback) {
+        video.cancelVideoFrameCallback(rvfcId);
+      }
     };
   }, [mode, tracking, dispatch, showToast]);
 
@@ -308,6 +363,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (reticleTimerRef.current) clearTimeout(reticleTimerRef.current);
       if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+      reelRecorderRef.current?.stop();
     };
   }, []);
 
@@ -361,61 +417,74 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     e.target.value = '';
   };
 
-  const alignDemoToViewport = useCallback(() => {
-    const viewW = typeof window !== 'undefined' ? window.innerWidth : 1200;
-    const viewH = typeof window !== 'undefined' ? window.innerHeight : 896;
-    // Use object-contain on portrait viewports so both front and rear wheels remain fully visible.
-    const contain = viewW < viewH;
-    setDemoContain(contain);
+  const alignDemoToViewport = useCallback(
+    (carId: DemoCarId = demoCarId) => {
+      const car = getDemoCar(carId);
+      const viewW = typeof window !== 'undefined' ? window.innerWidth : car.naturalWidth;
+      const viewH = typeof window !== 'undefined' ? window.innerHeight : car.naturalHeight;
+      // Use object-contain on portrait viewports so both front and rear wheels remain fully visible.
+      const contain = viewW < viewH;
+      setDemoContain(contain);
 
-    const rawDemoAnchor: WheelAnchor = {
-      x: 0.5025,
-      y: 0.63,
-      radius: 0.068,
-      confidence: 1,
-      source: 'detected',
-      wheelSpacing: 0.555,
-      frontWheel: { x: 0.225, y: 0.63 },
-      rearWheel: { x: 0.78, y: 0.63 },
-    };
-    const mapped = mapAnchorToViewport(rawDemoAnchor, 1200, 896, viewW, viewH, contain);
-    const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-    const vpWidth = vpHeight * (viewW / Math.max(1, viewH));
-    const exactScale = Math.max(0.2, Math.min(2, (mapped.radius * 2 * vpWidth) / 1.666));
+      const mapped = mapAnchorToViewport(
+        car.anchor,
+        car.naturalWidth,
+        car.naturalHeight,
+        viewW,
+        viewH,
+        contain,
+      );
+      const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
+      const vpWidth = vpHeight * (viewW / Math.max(1, viewH));
+      const exactScale = Math.max(
+        0.2,
+        Math.min(2, ((mapped.radius * 2 * vpWidth) / 1.666) * car.scaleFactor),
+      );
 
-    dispatch({
-      type: 'prefill',
-      partial: {
-        x: mapped.x * 2 - 1,
-        y: mapped.y * 2 - 1,
-        scale: exactScale,
-        pitch: 0,
-        yaw: 0,
-        roll: 0,
-        rearScale: 1,
-        dualMode: true,
-        wheelSpacing: Math.max(0.18, Math.min(0.9, mapped.wheelSpacing ?? 0.555)),
-      },
-    });
-  }, [dispatch]);
+      dispatch({
+        type: 'prefill',
+        partial: {
+          x: mapped.x * 2 - 1,
+          y: mapped.y * 2 - 1,
+          scale: exactScale,
+          pitch: 0,
+          yaw: car.yawDeg,
+          roll: car.rollDeg,
+          rearScale: car.rearScale,
+          dualMode: true,
+          wheelSpacing: Math.max(0.18, Math.min(0.9, mapped.wheelSpacing ?? 0.555)),
+        },
+      });
+    },
+    [demoCarId, dispatch],
+  );
 
-  // Keep Studio Demo wheels locked cleanly to the coupé across phone rotations / resizes.
+  // Keep Studio Demo wheels locked cleanly to the active vehicle across phone rotations / resizes.
   useEffect(() => {
     if (mode !== 'demo') return;
-    const onResize = () => alignDemoToViewport();
+    const onResize = () => alignDemoToViewport(demoCarId);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
     };
-  }, [mode, alignDemoToViewport]);
+  }, [mode, demoCarId, alignDemoToViewport]);
 
-  const enterDemoMode = () => {
+  const enterDemoMode = (carId: DemoCarId = demoCarId) => {
     stop();
     setTracking(false);
+    setDemoCarId(carId);
     setMode('demo');
-    alignDemoToViewport();
+    alignDemoToViewport(carId);
+  };
+
+  const handleSelectDemoCar = (carId: DemoCarId) => {
+    setDemoCarId(carId);
+    setDetectedAnchor(null);
+    alignDemoToViewport(carId);
+    const car = getDemoCar(carId);
+    showToast(`Estudio: ${car.label} (${car.angleLabel})`);
   };
 
   const exitToPicker = () => {
@@ -445,6 +514,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       dropMm: calibration.dropMm,
       camber: calibration.camber,
       rearScale: calibration.rearScale,
+      fenderCut: calibration.fenderCut,
       compareModelId: calibration.compareModelId,
       compareFinish: calibration.compareFinish,
       showSpecCard: calibration.showSpecCard,
@@ -472,6 +542,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         ...(look.dropMm !== undefined ? { dropMm: look.dropMm } : {}),
         ...(look.camber !== undefined ? { camber: look.camber } : {}),
         ...(look.rearScale !== undefined ? { rearScale: look.rearScale } : {}),
+        ...(look.fenderCut !== undefined ? { fenderCut: look.fenderCut } : {}),
         ...(look.compareModelId !== undefined ? { compareModelId: look.compareModelId } : {}),
         ...(look.compareFinish !== undefined ? { compareFinish: look.compareFinish } : {}),
         ...(look.showSpecCard !== undefined ? { showSpecCard: look.showSpecCard } : {}),
@@ -535,7 +606,11 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
             ? ` · Ángulo ${Math.round(anchor.yawDeg)}°`
             : '';
-        showToast(`Auto detectado · Rines alineados${angleNote}`);
+        showToast(
+          rawAnchor.source === 'fallback'
+            ? `Alineado en modo local · Ajusta si hace falta${angleNote}`
+            : `Auto detectado · Rines alineados${angleNote}`,
+        );
       } else {
         showToast('No se detectó un auto · Ajústalos manualmente');
       }
@@ -613,6 +688,68 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
   const cycleStudioPreset = () => {
     setStudioPreset((prev) => (prev === 'taller' ? 'dia' : prev === 'dia' ? 'noche' : 'taller'));
+  };
+
+  const handleToggleReel = () => {
+    if (recordingReel) {
+      reelRecorderRef.current?.stop();
+      setRecordingReel(false);
+      return;
+    }
+    const glCanvas = webglCanvasRef.current;
+    if (!glCanvas) {
+      showToast('Preparando vista 3D…');
+      return;
+    }
+    const model = getRim(calibration.modelId);
+    const finish = FINISH_OPTIONS.find((f) => f.key === calibration.finish) ?? FINISH_OPTIONS[0]!;
+    const caliper =
+      CALIPER_OPTIONS.find((c) => c.key === calibration.caliper) ?? CALIPER_OPTIONS[0]!;
+
+    setRecordingReel(true);
+    showToast('Grabando reel Antes/Después (4.5s)…');
+
+    reelRecorderRef.current = recordComparisonReel({
+      glCanvas,
+      bgSource: mode === 'camera' ? videoRef.current : bgImgRef.current,
+      contain: mode === 'photo' ? photoContain : mode === 'demo' ? demoContain : false,
+      canvasFilter: mode === 'demo' ? STUDIO_PRESETS[studioPreset].canvasFilter : 'none',
+      spec: {
+        title: `${model.label} · ${finish.label} · ${calibration.rimSize}"`,
+        subtitle: `Mordaza ${caliper.label} · PCD ${model.pcd} · ${model.offsetEt} · Rin VR Vision`,
+        showSpecCard: calibration.showSpecCard,
+      },
+      durationMs: 4500,
+      onComplete: async (blob, ext) => {
+        setRecordingReel(false);
+        reelRecorderRef.current = null;
+        const filename = `rin-vr-vision-reel-${model.style}-${calibration.finish}.${ext}`;
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          const file = new File([blob], filename, { type: blob.type || `video/${ext}` });
+          if (navigator.canShare?.({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: `Rin VR Vision · ${model.label}` });
+              showToast('Reel listo para compartir');
+              return;
+            } catch (err) {
+              if (err instanceof Error && err.name === 'AbortError') return;
+            }
+          }
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 6000);
+        showToast('Reel guardado');
+      },
+      onError: (msg) => {
+        setRecordingReel(false);
+        reelRecorderRef.current = null;
+        showToast(msg);
+      },
+    });
   };
 
   const handleCapture = () => {
@@ -838,12 +975,12 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         />
       )}
 
-      {/* Built-in studio coupe demo layer (uses contain + blurred backdrop on portrait phones) */}
+      {/* Built-in studio demo layer (uses contain + blurred backdrop on portrait phones) */}
       {mode === 'demo' && (
         <div className="absolute inset-0 bg-bg-primary">
           {demoContain && (
             <Image
-              src={studioCarBackdrop}
+              src={activeDemoCar.image}
               alt=""
               fill
               sizes="100vw"
@@ -854,8 +991,8 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           )}
           <Image
             ref={bgImgRef}
-            src={studioCarBackdrop}
-            alt="Coupé oscuro en estudio arquitectónico para prueba de rines"
+            src={activeDemoCar.image}
+            alt={activeDemoCar.alt}
             fill
             priority
             sizes="100vw"
@@ -874,7 +1011,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       {!active && (
         <div className="relative flex size-full flex-col items-center justify-center px-6 text-center">
           <Image
-            src={studioCarBackdrop}
+            src={STUDIO_ENTRY_BG}
             alt=""
             fill
             priority
@@ -971,16 +1108,32 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
               <button
                 type="button"
-                onClick={enterDemoMode}
+                onClick={() => enterDemoMode('coupe')}
                 className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-medium text-zinc-300 underline-offset-4 transition-colors hover:text-text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
               >
                 Probar en estudio con auto demo
               </button>
+
+              <div className="flex items-center justify-center gap-1.5 pt-1" role="group" aria-label="Elegir auto demo">
+                {DEMO_CARS.map((car) => (
+                  <button
+                    key={car.id}
+                    type="button"
+                    onClick={() => enterDemoMode(car.id)}
+                    className="min-h-[34px] whitespace-nowrap rounded-lg border border-white/10 bg-black/50 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                  >
+                    {car.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <p className="mt-6 max-w-xs text-xs text-text-muted">
               Todo se procesa en tu dispositivo. No subimos fotos ni video a ningún servidor.
             </p>
+            <div className="mt-4">
+              <PWAInstallButton compact />
+            </div>
           </div>
         </div>
       )}
@@ -1246,11 +1399,54 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
               <button
                 type="button"
+                onClick={undo}
+                disabled={!canUndo}
+                aria-label="Deshacer ajuste"
+                title="Deshacer (Ctrl+Z)"
+                className="inline-flex min-h-[36px] min-w-[34px] shrink-0 items-center justify-center rounded-full px-2 text-zinc-200 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9 14L4 9l5-5" />
+                  <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={redo}
+                disabled={!canRedo}
+                aria-label="Rehacer ajuste"
+                title="Rehacer (Ctrl+Shift+Z)"
+                className="inline-flex min-h-[36px] min-w-[34px] shrink-0 items-center justify-center rounded-full px-2 text-zinc-200 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 14l5-5-5-5" />
+                  <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleCapture}
                 className="min-h-[36px] shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 font-medium text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
               >
                 Foto
               </button>
+
+              {reelSupported && (
+                <button
+                  type="button"
+                  onClick={handleToggleReel}
+                  aria-pressed={recordingReel}
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 font-medium transition-colors ${
+                    recordingReel
+                      ? 'bg-accent-danger text-white'
+                      : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {recordingReel ? 'Detener' : 'Reel'}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1262,7 +1458,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
               <button
                 type="button"
-                onClick={mode === 'demo' ? exitToPicker : enterDemoMode}
+                onClick={() => (mode === 'demo' ? exitToPicker() : enterDemoMode(demoCarId))}
                 className="min-h-[36px] shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 font-medium text-zinc-300 transition-colors hover:text-white"
               >
                 {mode === 'demo' ? 'Salir' : 'Estudio'}
@@ -1274,14 +1470,43 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           <div className="pb-safe pointer-events-none absolute inset-x-3 bottom-0 z-20 mx-auto flex max-w-lg flex-col items-center">
             {!dockCollapsed && <GestureHints />}
 
-            <button
-              type="button"
-              onClick={() => setDockCollapsed((c) => !c)}
-              aria-expanded={!dockCollapsed}
-              className="pointer-events-auto mb-1.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/10 bg-black/75 px-3.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-black/90 hover:text-white"
-            >
-              {dockCollapsed ? 'Mostrar controles ▲' : 'Ocultar controles ▼'}
-            </button>
+            <div className="pointer-events-auto mb-1.5 flex max-w-full flex-wrap items-center justify-center gap-1.5">
+              {mode === 'demo' && (
+                <div
+                  role="group"
+                  aria-label="Cambiar auto demo"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/75 p-0.5 backdrop-blur"
+                >
+                  {DEMO_CARS.map((car) => {
+                    const selected = car.id === demoCarId;
+                    return (
+                      <button
+                        key={car.id}
+                        type="button"
+                        onClick={() => handleSelectDemoCar(car.id)}
+                        aria-pressed={selected}
+                        className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          selected
+                            ? 'bg-accent-solid text-white'
+                            : 'text-zinc-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {car.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setDockCollapsed((c) => !c)}
+                aria-expanded={!dockCollapsed}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/10 bg-black/75 px-3.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-black/90 hover:text-white"
+              >
+                {dockCollapsed ? 'Mostrar controles ▲' : 'Ocultar controles ▼'}
+              </button>
+            </div>
 
             {!dockCollapsed && (
               <div className="pointer-events-auto flex max-h-[42dvh] w-full flex-col items-stretch gap-1.5 overflow-y-auto rounded-2xl border border-white/10 bg-bg-surface/90 p-2 shadow-2xl backdrop-blur-md">

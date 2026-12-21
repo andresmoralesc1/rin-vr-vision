@@ -150,12 +150,35 @@ export function makeRoseGold() {
 
 export function makeCarbonDark() {
   return new MeshPhysicalMaterial({
-    color: new Color('#1E2026'),
-    metalness: 0.62,
-    roughness: 0.38,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.15,
-    envMapIntensity: 1.05,
+    color: new Color('#363B45'),
+    metalness: 0.48,
+    roughness: 0.28,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.35,
+  });
+}
+
+export function makeMachinedBlack() {
+  return new MeshPhysicalMaterial({
+    color: new Color('#111317'),
+    metalness: 0.55,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.25,
+  });
+}
+
+export function makeMachinedBronze() {
+  return new MeshPhysicalMaterial({
+    color: new Color('#5C4327'),
+    metalness: 0.85,
+    roughness: 0.28,
+    clearcoat: 0.7,
+    clearcoatRoughness: 0.14,
+    anisotropy: 0.65,
+    envMapIntensity: 1.22,
   });
 }
 
@@ -173,7 +196,9 @@ export type Finish =
   | 'emerald'
   | 'white-gloss'
   | 'rose-gold'
-  | 'carbon-dark';
+  | 'carbon-dark'
+  | 'machined-black'
+  | 'machined-bronze';
 
 export type FinishMeta = {
   key: Finish;
@@ -252,7 +277,21 @@ export const FINISH_OPTIONS: readonly FinishMeta[] = [
     label: 'Carbono oscuro',
     swatchClass: 'bg-gradient-to-br from-zinc-500 via-zinc-800 to-black',
   },
+  {
+    key: 'machined-black',
+    label: 'Cara diamantada',
+    swatchClass: 'bg-gradient-to-br from-zinc-100 via-zinc-800 to-black',
+  },
+  {
+    key: 'machined-bronze',
+    label: 'Bronce diamantado',
+    swatchClass: 'bg-gradient-to-br from-zinc-100 via-amber-800 to-stone-950',
+  },
 ] as const;
+
+export function isDiamondCutFinish(finish: Finish): boolean {
+  return finish === 'machined-black' || finish === 'machined-bronze';
+}
 
 export function materialForFinish(finish: Finish): MeshPhysicalMaterial {
   switch (finish) {
@@ -284,6 +323,10 @@ export function materialForFinish(finish: Finish): MeshPhysicalMaterial {
       return makeRoseGold();
     case 'carbon-dark':
       return makeCarbonDark();
+    case 'machined-black':
+      return makeMachinedBlack();
+    case 'machined-bronze':
+      return makeMachinedBronze();
   }
 }
 

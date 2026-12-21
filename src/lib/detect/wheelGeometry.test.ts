@@ -11,6 +11,18 @@ describe('wheelGeometry', () => {
     expect(estimateYawFromEllipse({ rx: 0.05, ry: 0.1 }, true)).toBeCloseTo(-60, 0);
   });
 
+  it('returns 0° yaw for a circular profile wheel on a 16:9 non-square frame', () => {
+    const pose = estimateDualWheelPose(
+      { cx: 0.25, cy: 0.65, rx: 100 / 1600, ry: 100 / 900 },
+      { cx: 0.75, cy: 0.65, rx: 100 / 1600, ry: 100 / 900 },
+      1600,
+      900,
+    );
+    expect(pose.yawDeg).toBe(0);
+    expect(pose.rearScale).toBeCloseTo(1.0, 2);
+    expect(pose.rollDeg).toBe(0);
+  });
+
   it('computes rearScale, rollDeg, and yawDeg for a tilted 3/4 dual-wheel shot', () => {
     const pose = estimateDualWheelPose(
       { cx: 0.25, cy: 0.62, rx: 0.08, ry: 0.1 },

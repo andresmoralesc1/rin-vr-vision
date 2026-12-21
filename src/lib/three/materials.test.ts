@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { materialForFinish, makeChrome, makeMatteBlack, makeSilver } from './materials';
+import {
+  isDiamondCutFinish,
+  materialForFinish,
+  makeChrome,
+  makeMatteBlack,
+  makeSilver,
+} from './materials';
 
 describe('materials', () => {
   it('makeChrome returns a metallic, low-roughness PBR material', () => {
@@ -47,5 +53,24 @@ describe('materials', () => {
     // Sanity check that the switch is wired for all three branches.
     expect(materialForFinish('chrome').metalness).not.toBe(materialForFinish('matte-black').metalness);
     expect(materialForFinish('chrome').color.getHexString()).not.toBe(materialForFinish('silver').color.getHexString());
+  });
+
+  it('builds distinct carbon-dark and diamond-cut luxury finishes', () => {
+    const carbon = materialForFinish('carbon-dark');
+    const machinedBlack = materialForFinish('machined-black');
+    const machinedBronze = materialForFinish('machined-bronze');
+
+    const colors = new Set([
+      carbon.color.getHexString(),
+      machinedBlack.color.getHexString(),
+      machinedBronze.color.getHexString(),
+    ]);
+    expect(colors.size).toBe(3);
+    expect(carbon.clearcoat).toBe(1.0);
+    expect(machinedBlack.clearcoat).toBe(1.0);
+    expect(machinedBronze.metalness).toBeGreaterThan(0.8);
+    expect(isDiamondCutFinish('machined-black')).toBe(true);
+    expect(isDiamondCutFinish('machined-bronze')).toBe(true);
+    expect(isDiamondCutFinish('chrome')).toBe(false);
   });
 });

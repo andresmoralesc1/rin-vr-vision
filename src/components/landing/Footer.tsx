@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Logo } from '@/components/ui/Logo';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 
 const NAV = [
   { href: '/', label: 'Inicio' },
@@ -22,6 +23,9 @@ export function Footer() {
               Prueba diseños y acabados de rines en realidad aumentada desde tu navegador. Sin
               descargas, sin registros.
             </p>
+            <div className="mt-4">
+              <PWAInstallButton compact />
+            </div>
           </div>
 
           {/* Nav */}

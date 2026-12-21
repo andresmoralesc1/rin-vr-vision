@@ -29,6 +29,7 @@ export function encodeCalibrationToQuery(calibration: Calibration): string {
   }
   if (Math.abs(calibration.dropMm) >= 5) params.set('drop', String(Math.round(calibration.dropMm)));
   if (Math.abs(calibration.camber) >= 0.5) params.set('camber', calibration.camber.toFixed(1));
+  if (calibration.fenderCut >= 0.01) params.set('cut', calibration.fenderCut.toFixed(2));
   if (calibration.compareModelId) params.set('modelB', calibration.compareModelId);
   if (calibration.compareFinish) params.set('finishB', calibration.compareFinish);
   return params.toString();
@@ -91,6 +92,9 @@ export function parseCalibrationFromQuery(search: string): Partial<Calibration> 
 
   const camber = clampNumber(params.get('camber'), -8, 4);
   if (camber !== undefined) partial.camber = camber;
+
+  const cut = clampNumber(params.get('cut'), 0, 0.48);
+  if (cut !== undefined) partial.fenderCut = cut;
 
   const modelB = params.get('modelB');
   if (modelB && VALID_MODELS.has(modelB)) {

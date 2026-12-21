@@ -10,10 +10,13 @@ import {
   MeshPhysicalMaterial,
   PMREMGenerator,
   SRGBColorSpace,
+  Shape,
+  ShapeGeometry,
   type Material,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  isDiamondCutFinish,
   makeCaliperMaterial,
   makeRotorMaterial,
   makeTireMaterial,
@@ -88,10 +91,10 @@ function StudioEnvironment({ lightEstimate }: { lightEstimate: SceneLightEstimat
 }
 
 /**
- * Soft curved wheel-arch occlusion shadow layered delicately across the top
- * edge of the wheel so it sits naturally inside the fender.
+ * Sculpted dual-layer wheel-arch occlusion shadow curved across the top edge
+ * of the tire so the wheel visually tucks inside the fender well.
  */
-function FenderArchShadow({ opacity }: { opacity: number }) {
+function FenderArchShadow({ opacity, dropMm = 0 }: { opacity: number; dropMm?: number }) {
   const texture = useMemo(() => {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
@@ -99,27 +102,29 @@ function FenderArchShadow({ opacity }: { opacity: number }) {
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      // Sculpted curved fender-arch crescent shadow that hugs the top of the tire
-      const grad = ctx.createRadialGradient(128, 128, 66, 128, 128, 122);
+      // Inner curved fender-well shadow hugging the upper tire perimeter
+      const grad = ctx.createRadialGradient(128, 134, 58, 128, 134, 122);
       grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(0.55, 'rgba(0,0,0,0.46)');
-      grad.addColorStop(0.88, 'rgba(0,0,0,0.92)');
+      grad.addColorStop(0.5, 'rgba(0,0,0,0.42)');
+      grad.addColorStop(0.84, 'rgba(0,0,0,0.92)');
+      grad.addColorStop(0.96, 'rgba(0,0,0,0.96)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(128, 128, 122, Math.PI * 0.92, Math.PI * 2.08, false);
-      ctx.lineTo(128, 128);
+      ctx.arc(128, 134, 122, Math.PI * 0.88, Math.PI * 2.12, false);
+      ctx.lineTo(128, 134);
       ctx.closePath();
       ctx.fill();
 
-      // Deeper lip contact band right beneath upper fender edge
-      const lipGrad = ctx.createLinearGradient(0, 6, 0, 88);
-      lipGrad.addColorStop(0, 'rgba(0,0,0,0.9)');
-      lipGrad.addColorStop(0.45, 'rgba(0,0,0,0.45)');
+      // Deep upper lip occlusion band directly beneath the painted fender edge
+      const lipGrad = ctx.createLinearGradient(0, 4, 0, 96);
+      lipGrad.addColorStop(0, 'rgba(0,0,0,0.95)');
+      lipGrad.addColorStop(0.32, 'rgba(0,0,0,0.72)');
+      lipGrad.addColorStop(0.68, 'rgba(0,0,0,0.22)');
       lipGrad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = lipGrad;
       ctx.beginPath();
-      ctx.arc(128, 128, 118, Math.PI * 1.05, Math.PI * 1.95, false);
+      ctx.arc(128, 130, 118, Math.PI * 1.0, Math.PI * 2.0, false);
       ctx.closePath();
       ctx.fill();
     }
@@ -142,11 +147,67 @@ function FenderArchShadow({ opacity }: { opacity: number }) {
 
   if (!texture || opacity <= 0.01) return null;
 
+  // Lowered stance pulls the fender shadow slightly further over the upper tire sidewall.
+  const tuckShift = dropMm < 0 ? Math.max(-0.08, (dropMm / 40) * 0.07) : 0;
+
   return (
-    <mesh position={[0, 0.055, 0.37]} material={mat}>
-      <planeGeometry args={[2.16, 2.16]} />
+    <mesh position={[0, 0.075 + tuckShift, 0.37]} material={mat}>
+      <planeGeometry args={[2.18, 2.18]} />
     </mesh>
   );
+}
+
+/**
+ * Hardware WebGL depth-buffer fender-arch occluder.
+ * Writes ONLY to the depth buffer (colorWrite: false) before the wheel renders
+ * (renderOrder: -1) so pixels above the curved arch curve are physically
+ * erased behind the car's real painted fender in both 2D profile and 3/4 views.
+ */
+function FenderArchOccluder({ cut, dropMm = 0 }: { cut: number; dropMm?: number }) {
+  const effectiveCut =
+    cut > 0.005 ? Math.min(0.55, cut + (dropMm < 0 ? (-dropMm / 40) * 0.05 : 0)) : 0;
+
+  const geometry = useMemo(() => {
+    if (effectiveCut <= 0) return null;
+    const rx = 1.16;
+    const ry = 0.92;
+    const apexY = 1.02 - effectiveCut * 1.15;
+    const centerY = apexY - ry;
+    const topY = 1.45;
+    const sideX = 1.32;
+    const steps = 40;
+
+    const s = new Shape();
+    s.moveTo(-sideX, centerY);
+    s.lineTo(-rx, centerY);
+    for (let i = 0; i <= steps; i++) {
+      const a = Math.PI - (i / steps) * Math.PI;
+      s.lineTo(Math.cos(a) * rx, centerY + Math.sin(a) * ry);
+    }
+    s.lineTo(sideX, centerY);
+    s.lineTo(sideX, topY);
+    s.lineTo(-sideX, topY);
+    s.closePath();
+
+    return new ShapeGeometry(s);
+  }, [effectiveCut]);
+
+  const mat = useMemo(
+    () =>
+      new MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: true,
+        depthTest: true,
+      }),
+    [],
+  );
+
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  useEffect(() => () => mat.dispose(), [mat]);
+
+  if (!geometry) return null;
+
+  return <mesh position={[0, 0, 0.48]} renderOrder={-1} geometry={geometry} material={mat} />;
 }
 
 /**
@@ -161,10 +222,11 @@ function OriginalRimMask({ opacity }: { opacity: number }) {
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const grad = ctx.createRadialGradient(128, 128, 56, 128, 128, 122);
-      grad.addColorStop(0, 'rgba(6,7,9,0.96)');
-      grad.addColorStop(0.76, 'rgba(8,9,12,0.92)');
-      grad.addColorStop(1, 'rgba(8,9,12,0)');
+      const grad = ctx.createRadialGradient(128, 128, 52, 128, 128, 124);
+      grad.addColorStop(0, 'rgba(5,6,8,0.98)');
+      grad.addColorStop(0.74, 'rgba(7,8,11,0.95)');
+      grad.addColorStop(0.92, 'rgba(7,8,11,0.55)');
+      grad.addColorStop(1, 'rgba(7,8,11,0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(128, 128, 124, 0, Math.PI * 2);
@@ -191,14 +253,14 @@ function OriginalRimMask({ opacity }: { opacity: number }) {
 
   return (
     <mesh position={[0, 0, -0.14]} material={mat}>
-      <planeGeometry args={[2.02, 2.02]} />
+      <planeGeometry args={[2.04, 2.04]} />
     </mesh>
   );
 }
 
 /**
- * Soft elliptical ground contact shadow under each tire so wheels feel
- * firmly planted on asphalt or studio floors.
+ * Two-stage ground contact shadow (tight dark rubber contact core + soft ambient
+ * penumbra) so wheels feel physically planted on concrete or asphalt.
  */
 function GroundContactShadow({ opacity }: { opacity: number }) {
   const texture = useMemo(() => {
@@ -208,12 +270,23 @@ function GroundContactShadow({ opacity }: { opacity: number }) {
     canvas.height = 128;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const grad = ctx.createRadialGradient(128, 64, 12, 128, 64, 118);
-      grad.addColorStop(0, 'rgba(0,0,0,0.85)');
-      grad.addColorStop(0.48, 'rgba(0,0,0,0.42)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
+      // Soft outer penumbra
+      const outer = ctx.createRadialGradient(128, 64, 16, 128, 64, 122);
+      outer.addColorStop(0, 'rgba(0,0,0,0.62)');
+      outer.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+      outer.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = outer;
       ctx.fillRect(0, 0, 256, 128);
+
+      // Sharp tight contact strip right underneath tire patch
+      const core = ctx.createRadialGradient(128, 60, 6, 128, 60, 74);
+      core.addColorStop(0, 'rgba(0,0,0,0.95)');
+      core.addColorStop(0.42, 'rgba(0,0,0,0.52)');
+      core.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.ellipse(128, 60, 76, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
     const tex = new CanvasTexture(canvas);
     tex.colorSpace = SRGBColorSpace;
@@ -224,7 +297,7 @@ function GroundContactShadow({ opacity }: { opacity: number }) {
     return new MeshBasicMaterial({
       map: texture ?? undefined,
       transparent: true,
-      opacity: Math.min(0.85, opacity * 1.15),
+      opacity: Math.min(0.92, opacity * 1.25),
       depthWrite: false,
     });
   }, [texture, opacity]);
@@ -235,13 +308,24 @@ function GroundContactShadow({ opacity }: { opacity: number }) {
   if (!texture || opacity <= 0.01) return null;
 
   return (
-    <mesh position={[0, -0.96, -0.05]} material={mat}>
-      <planeGeometry args={[2.25, 0.56]} />
+    <mesh position={[0, -0.955, -0.05]} material={mat}>
+      <planeGeometry args={[2.32, 0.56]} />
     </mesh>
   );
 }
 
 function makeLipMaterial(finish: Finish): MeshPhysicalMaterial {
+  if (isDiamondCutFinish(finish)) {
+    return new MeshPhysicalMaterial({
+      color: new Color('#E5E7EB'),
+      metalness: 0.96,
+      roughness: 0.12,
+      anisotropy: 0.75,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.5,
+    });
+  }
   if (
     finish === 'matte-black' ||
     finish === 'candy-red' ||
@@ -320,22 +404,28 @@ function useWheelMaterials(
       rotor.metalness = 0.86;
       rotor.envMapIntensity = 1.0;
 
-      // Apply subtle machined brushing micro-detail on satin/brushed finishes
-      if (
+      // Apply procedural 2x2 twill 3K carbon-fiber weave under clearcoat
+      if (finish === 'carbon-dark') {
+        rim.map = textures.carbonColor;
+        rim.bumpMap = textures.carbonBump;
+        rim.bumpScale = 0.016;
+      } else if (
         finish === 'silver' ||
         finish === 'gunmetal' ||
         finish === 'bronze' ||
         finish === 'gold' ||
         finish === 'satin-titanium' ||
         finish === 'copper' ||
-        finish === 'rose-gold'
+        finish === 'rose-gold' ||
+        finish === 'machined-bronze'
       ) {
+        // Apply subtle machined brushing micro-detail on satin/brushed finishes
         rim.bumpMap = textures.metalBrush;
         rim.bumpScale = 0.004;
       }
       if (finish !== 'matte-black' && finish !== 'white-gloss') {
         lip.bumpMap = textures.metalBrush;
-        lip.bumpScale = 0.003;
+        lip.bumpScale = isDiamondCutFinish(finish) ? 0.005 : 0.003;
       }
     }
 
@@ -364,14 +454,18 @@ function SingleWheel({
   mats,
   spin,
   fenderShadow,
+  fenderCut,
   maskOpacity,
+  dropMm,
   glbTemplate,
 }: {
   style: RimStyle;
   mats: WheelMaterials;
   spin: boolean;
   fenderShadow: number;
+  fenderCut: number;
   maskOpacity: number;
+  dropMm: number;
   glbTemplate?: Group | null;
 }) {
   const containerRef = useRef<Group>(null);
@@ -427,10 +521,11 @@ function SingleWheel({
 
   return (
     <group>
+      <FenderArchOccluder cut={fenderCut} dropMm={dropMm} />
       <GroundContactShadow opacity={fenderShadow} />
       <OriginalRimMask opacity={maskOpacity} />
       <group ref={containerRef} />
-      <FenderArchShadow opacity={fenderShadow} />
+      <FenderArchShadow opacity={fenderShadow} dropMm={dropMm} />
     </group>
   );
 }
@@ -563,7 +658,9 @@ function WheelRig({
           mats={mats}
           spin={calibration.spin}
           fenderShadow={effectiveShadow}
+          fenderCut={calibration.fenderCut}
           maskOpacity={calibration.maskOpacity}
+          dropMm={calibration.dropMm}
           glbTemplate={activeGlb}
         />
       </group>
@@ -573,7 +670,9 @@ function WheelRig({
           mats={rearMats}
           spin={calibration.spin}
           fenderShadow={effectiveShadow}
+          fenderCut={calibration.fenderCut}
           maskOpacity={calibration.maskOpacity}
+          dropMm={calibration.dropMm}
           glbTemplate={calibration.compareModelId ? null : activeGlb}
         />
       </group>

@@ -13,11 +13,16 @@ describe('manifest.webmanifest export', () => {
     expect(m.description).toMatch(/AR/);
   });
 
-  it('renders standalone and references an icon', () => {
+  it('renders standalone with id, start_url, scope, and compliant PNG icons', () => {
     const m = manifest();
     expect(m.display).toBe('standalone');
+    expect(m.id).toBe('/');
+    expect(m.start_url).toBe('/');
+    expect(m.scope).toBe('/');
     expect(m.icons).toBeDefined();
-    expect(m.icons!.length).toBeGreaterThan(0);
+    expect(m.icons!.some((i) => i.sizes === '192x192' && i.purpose === 'any')).toBe(true);
+    expect(m.icons!.some((i) => i.sizes === '512x512' && i.purpose === 'any')).toBe(true);
+    expect(m.icons!.some((i) => i.sizes === '512x512' && i.purpose === 'maskable')).toBe(true);
   });
 
   it('theme_color and background_color are 6-digit hex', () => {

@@ -138,28 +138,52 @@ function scoreWheelCandidate(
 }
 
 function estimateEllipseAxes(frame: GrayFrame, cx: number, cy: number, r: number): { rx: number; ry: number } {
-  const { width, height, gradMag } = frame;
+  const { width, height, gradMag, gradX, gradY } = frame;
 
-  const scanPeak = (dirX: number, dirY: number): number => {
-    let bestD = r;
-    let bestScore = -1;
-    const minD = Math.max(3, Math.round(r * 0.45));
-    const maxD = Math.round(r * 1.2);
-    for (let d = minD; d <= maxD; d++) {
-      const sx = Math.round(cx + dirX * d);
-      const sy = Math.round(cy + dirY * d);
-      if (sx <= 1 || sx >= width - 1 || sy <= 1 || sy >= height - 1) continue;
-      const g = gradMag[sy * width + sx] ?? 0;
-      if (g > bestScore) {
-        bestScore = g;
-        bestD = d;
+  // Scan a small ±14° fan around each cardinal angle and weight gradient strength
+  // by radial alignment so curved tire sidewalls beat horizontal door/bumper lines.
+  const scanArcPeak = (baseAngle: number): number => {
+    const minD = Math.max(3, Math.round(r * 0.48));
+    const maxD = Math.round(r * 1.18);
+    const fanOffsets = [-0.24, -0.12, 0, 0.12, 0.24];
+    let weightedSum = 0;
+    let totalWeight = 0;
+
+    for (const offset of fanOffsets) {
+      const a = baseAngle + offset;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      let bestD = r;
+      let bestScore = -1;
+
+      for (let d = minD; d <= maxD; d++) {
+        const sx = Math.round(cx + cosA * d);
+        const sy = Math.round(cy + sinA * d);
+        if (sx <= 1 || sx >= width - 1 || sy <= 1 || sy >= height - 1) continue;
+        const idx = sy * width + sx;
+        const mag = gradMag[idx] ?? 0;
+        if (mag <= 0.05) continue;
+        const gx = gradX[idx] ?? 0;
+        const gy = gradY[idx] ?? 0;
+        const radialAlign = Math.abs(gx * cosA + gy * sinA) / mag;
+        const score = mag * (0.45 + 0.55 * radialAlign);
+        if (score > bestScore) {
+          bestScore = score;
+          bestD = d;
+        }
+      }
+
+      if (bestScore > 0.08) {
+        weightedSum += bestD * bestScore;
+        totalWeight += bestScore;
       }
     }
-    return bestScore > 0.08 ? bestD : r;
+
+    return totalWeight > 0 ? weightedSum / totalWeight : r;
   };
 
-  const rx = (scanPeak(-1, 0) + scanPeak(1, 0)) / 2;
-  const ry = (scanPeak(0, -1) + scanPeak(0, 1)) / 2;
+  const rx = (scanArcPeak(Math.PI) + scanArcPeak(0)) / 2;
+  const ry = (scanArcPeak(-Math.PI / 2) + scanArcPeak(Math.PI / 2)) / 2;
 
   // Keep plausible projected wheel proportions (profile ~1.0, steep 3/4 ~0.58)
   const clampedRx = Math.max(ry * 0.55, Math.min(ry * 1.05, rx));

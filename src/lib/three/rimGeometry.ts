@@ -21,23 +21,37 @@ export type WheelMaterials = {
 };
 
 /**
- * Builds a beveled, tapered forged spoke using ExtrudeGeometry so studio lights
- * catch crisp chamfered highlights along every edge instead of flat box faces.
+ * Builds a beveled, tapered, truly curved 3D forged spoke using ExtrudeGeometry
+ * with subdivided side rails so vertices sweep along a real concave bowl curve
+ * (diving inward toward the center hub and leveling smoothly into the outer lip)
+ * plus optional aero blade twist for turbine/star designs.
  */
-function makeTaperedSpokeGeometry(
+function makeConcaveSpokeGeometry(
   baseWidth: number,
   tipWidth: number,
   length: number,
   depth: number,
+  concavity = 0.095,
   bevelSize = 0.011,
+  twistRad = 0,
 ): ExtrudeGeometry {
   const s = new Shape();
   const bw = baseWidth / 2;
   const tw = tipWidth / 2;
+  const segs = 8;
+
   s.moveTo(-bw, 0);
   s.lineTo(bw, 0);
-  s.lineTo(tw, length);
-  s.lineTo(-tw, length);
+  for (let i = 1; i <= segs; i++) {
+    const t = i / segs;
+    const hw = bw + (tw - bw) * t;
+    s.lineTo(hw, length * t);
+  }
+  for (let i = segs - 1; i >= 0; i--) {
+    const t = i / segs;
+    const hw = bw + (tw - bw) * t;
+    s.lineTo(-hw, length * t);
+  }
   s.closePath();
 
   const geo = new ExtrudeGeometry(s, {
@@ -47,8 +61,92 @@ function makeTaperedSpokeGeometry(
     bevelSize,
     bevelSegments: 2,
     curveSegments: 1,
+    steps: 1,
   });
   geo.translate(0, 0, -depth / 2);
+
+  // Bend every vertex along Z (concave forged dish) and optionally twist around Y.
+  const pos = geo.attributes.position;
+  if (pos) {
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i);
+      const vy = pos.getY(i);
+      let vz = pos.getZ(i);
+      const u = Math.max(0, Math.min(1, vy / Math.max(0.001, length)));
+
+      // Smooth concave sweep: dives sharply toward hub bowl, levels into outer lip.
+      const sweep = concavity * (1 - Math.pow(1 - u, 1.75));
+      // Subtle forged crown stiffness along center of spoke.
+      const crown = 0.008 * Math.sin(u * Math.PI);
+      vz += sweep + crown;
+
+      if (twistRad !== 0) {
+        const a = twistRad * u;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const nx = vx * ca - vz * sa;
+        const nz = vx * sa + vz * ca;
+        vx = nx;
+        vz = nz;
+      }
+
+      pos.setXYZ(i, vx, vy, vz);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+  return geo;
+}
+
+/**
+ * Builds a thin CNC diamond-cut front highlight strip that hugs the exact same
+ * concave curve as its parent spoke (tagged 'lip' so machined-black and
+ * machined-bronze show authentic two-tone brushed silver faces).
+ */
+function makeDiamondFaceStrip(
+  baseWidth: number,
+  tipWidth: number,
+  length: number,
+  concavity: number,
+  frontOffset: number,
+  twistRad = 0,
+): ExtrudeGeometry {
+  const geo = makeConcaveSpokeGeometry(baseWidth, tipWidth, length, 0.008, concavity, 0.0025, twistRad);
+  geo.translate(0, 0, frontOffset);
+  return geo;
+}
+
+/**
+ * Builds a squared low-profile performance tire via LatheGeometry revolved
+ * around Z: flat tread crown, crisp angular sport shoulders, subtle sidewall
+ * bulge, and integrated rim-protector bead lip hugging the stepped barrel.
+ */
+function makeSportTireGeometry(): LatheGeometry {
+  const pts = [
+    new Vector2(0.736, -0.175), // rear inner bead seat
+    new Vector2(0.750, -0.205), // rear bead flange
+    new Vector2(0.805, -0.226), // rear lower sidewall
+    new Vector2(0.885, -0.242), // rear sidewall bulge
+    new Vector2(0.946, -0.238), // rear shoulder turn
+    new Vector2(0.972, -0.218), // rear angular sport shoulder
+    new Vector2(0.980, -0.175), // rear tread outer edge
+    new Vector2(0.983, -0.060), // tread crown rear
+    new Vector2(0.983, 0.060),  // tread crown front
+    new Vector2(0.980, 0.175),  // front tread outer edge
+    new Vector2(0.972, 0.218),  // front angular sport shoulder
+    new Vector2(0.946, 0.238),  // front shoulder turn
+    new Vector2(0.885, 0.242),  // front sidewall bulge
+    new Vector2(0.805, 0.226),  // front lower sidewall
+    new Vector2(0.760, 0.210),  // rim-protector ridge peak
+    new Vector2(0.750, 0.194),  // rim-protector step
+    new Vector2(0.738, 0.170),  // front bead seat tuck
+    new Vector2(0.730, 0.120),  // inner cavity front
+    new Vector2(0.730, -0.120), // inner cavity rear
+    new Vector2(0.736, -0.175), // close loop
+  ];
+  const geo = new LatheGeometry(pts, 72);
+  geo.rotateX(Math.PI / 2);
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -120,23 +218,9 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
     return mesh;
   };
 
-  // --- Low-profile performance tire ---
-  const tireOuter = tag(new Mesh(new TorusGeometry(0.84, 0.145, 28, 72)), 'tire');
-  tireOuter.scale.set(1, 1, 1.9);
+  // --- Squared low-profile sport tire (LatheGeometry) ---
+  const tireOuter = tag(new Mesh(makeSportTireGeometry()), 'tire');
   spinGroup.add(tireOuter);
-
-  // Inner tire sidewall band for solid silhouette at steep 3/4 angles
-  const sidewall = tag(
-    new Mesh(new CylinderGeometry(0.955, 0.955, 0.47, 72, 1, true)),
-    'tire',
-  );
-  sidewall.rotation.x = Math.PI / 2;
-  spinGroup.add(sidewall);
-
-  // Subtle rim-protector rubber bead right where tire meets lip
-  const beadRing = tag(new Mesh(new TorusGeometry(0.742, 0.024, 12, 64)), 'tire');
-  beadRing.position.z = 0.17;
-  spinGroup.add(beadRing);
 
   // --- Stepped forged outer lip & inner barrel (LatheGeometry) ---
   const barrel = tag(new Mesh(makeSteppedBarrelGeometry()), 'lip');
@@ -232,78 +316,92 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
     }
   }
 
-  // --- Bespoke beveled & concave forged spokes per style ---
+  // --- Bespoke curved concave forged spokes per style ---
   if (style === 'sport') {
-    const armGeo = makeTaperedSpokeGeometry(0.115, 0.078, 0.565, 0.056, 0.014);
-    const ridgeGeo = makeTaperedSpokeGeometry(0.034, 0.02, 0.48, 0.022, 0.006);
+    const armGeo = makeConcaveSpokeGeometry(0.118, 0.08, 0.568, 0.056, 0.1, 0.014);
+    const faceGeo = makeDiamondFaceStrip(0.064, 0.04, 0.545, 0.1, 0.036);
     for (let i = 0; i < 5; i++) {
       const spoke = new Group();
       spoke.rotation.z = (i / 5) * Math.PI * 2;
 
       const arm = tag(new Mesh(armGeo), 'rim');
-      arm.position.set(0, 0.12, 0.026);
-      arm.rotation.x = 0.16; // Concave sweep out to outer lip
+      arm.position.set(0, 0.12, 0.018);
       spoke.add(arm);
 
-      const ridge = tag(new Mesh(ridgeGeo), 'lip');
-      ridge.position.set(0, 0.15, 0.068);
-      ridge.rotation.x = 0.16;
-      spoke.add(ridge);
+      const face = tag(new Mesh(faceGeo), 'lip');
+      face.position.set(0, 0.132, 0.018);
+      spoke.add(face);
 
       spinGroup.add(spoke);
     }
   } else if (style === 'mesh') {
     // 10-spoke split Y motorsport forged wheel with deep concave curve
-    const mainGeo = makeTaperedSpokeGeometry(0.052, 0.036, 0.25, 0.05, 0.009);
-    const forkGeo = makeTaperedSpokeGeometry(0.04, 0.03, 0.36, 0.046, 0.008);
+    const mainGeo = makeConcaveSpokeGeometry(0.054, 0.038, 0.245, 0.052, 0.055, 0.009);
+    const mainFace = makeDiamondFaceStrip(0.028, 0.02, 0.23, 0.055, 0.03);
+    const forkGeo = makeConcaveSpokeGeometry(0.042, 0.031, 0.37, 0.046, 0.062, 0.008);
+    const forkFace = makeDiamondFaceStrip(0.021, 0.015, 0.355, 0.062, 0.027);
     for (let i = 0; i < 5; i++) {
       const pair = new Group();
       pair.rotation.z = (i / 5) * Math.PI * 2;
 
       const stem = tag(new Mesh(mainGeo), 'rim');
-      stem.position.set(0, 0.13, 0.018);
-      stem.rotation.x = 0.18;
+      stem.position.set(0, 0.125, 0.006);
       pair.add(stem);
 
+      const stemStrip = tag(new Mesh(mainFace), 'lip');
+      stemStrip.position.set(0, 0.132, 0.006);
+      pair.add(stemStrip);
+
       const leftFork = tag(new Mesh(forkGeo), 'rim');
-      leftFork.position.set(-0.022, 0.34, 0.062);
+      leftFork.position.set(-0.02, 0.335, 0.06);
       leftFork.rotation.z = 0.34;
-      leftFork.rotation.x = 0.15;
       pair.add(leftFork);
 
+      const leftStrip = tag(new Mesh(forkFace), 'lip');
+      leftStrip.position.set(-0.02, 0.342, 0.06);
+      leftStrip.rotation.z = 0.34;
+      pair.add(leftStrip);
+
       const rightFork = tag(new Mesh(forkGeo), 'rim');
-      rightFork.position.set(0.022, 0.34, 0.062);
+      rightFork.position.set(0.02, 0.335, 0.06);
       rightFork.rotation.z = -0.34;
-      rightFork.rotation.x = 0.15;
       pair.add(rightFork);
+
+      const rightStrip = tag(new Mesh(forkFace), 'lip');
+      rightStrip.position.set(0.02, 0.342, 0.06);
+      rightStrip.rotation.z = -0.34;
+      pair.add(rightStrip);
 
       // Secondary inner bridge Y-bar
       const leftBridge = tag(new Mesh(forkGeo), 'lip');
-      leftBridge.scale.set(0.75, 0.96, 0.72);
-      leftBridge.position.set(-0.145, 0.34, 0.055);
+      leftBridge.scale.set(0.74, 0.94, 0.7);
+      leftBridge.position.set(-0.145, 0.335, 0.052);
       leftBridge.rotation.z = 0.62;
-      leftBridge.rotation.x = 0.12;
       pair.add(leftBridge);
 
       const rightBridge = tag(new Mesh(forkGeo), 'lip');
-      rightBridge.scale.set(0.75, 0.96, 0.72);
-      rightBridge.position.set(0.145, 0.34, 0.055);
+      rightBridge.scale.set(0.74, 0.94, 0.7);
+      rightBridge.position.set(0.145, 0.335, 0.052);
       rightBridge.rotation.z = -0.62;
-      rightBridge.rotation.x = 0.12;
       pair.add(rightBridge);
 
       spinGroup.add(pair);
     }
   } else if (style === 'concave') {
-    // Deep-dish 6-spoke forged JDM wheel + perimeter machined bolts
-    const bladeGeo = makeTaperedSpokeGeometry(0.14, 0.105, 0.56, 0.066, 0.014);
+    // Deep-dish 6-spoke forged JDM wheel with aggressive curved sweep + lip bolts
+    const bladeGeo = makeConcaveSpokeGeometry(0.142, 0.106, 0.568, 0.066, 0.145, 0.014);
+    const bladeFace = makeDiamondFaceStrip(0.092, 0.068, 0.54, 0.145, 0.041);
     for (let i = 0; i < 6; i++) {
       const spoke = new Group();
       spoke.rotation.z = (i / 6) * Math.PI * 2;
       const blade = tag(new Mesh(bladeGeo), 'rim');
-      blade.position.set(0, 0.12, -0.005);
-      blade.rotation.x = 0.24; // Aggressive concave profile
+      blade.position.set(0, 0.12, -0.022);
       spoke.add(blade);
+
+      const strip = tag(new Mesh(bladeFace), 'lip');
+      strip.position.set(0, 0.132, -0.022);
+      spoke.add(strip);
+
       spinGroup.add(spoke);
     }
     const boltGeo = new CylinderGeometry(0.013, 0.013, 0.032, 8);
@@ -315,39 +413,42 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
       spinGroup.add(bolt);
     }
   } else if (style === 'turbine') {
-    // 12 directional sculpted aero turbine blades
-    const vaneGeo = makeTaperedSpokeGeometry(0.072, 0.044, 0.56, 0.038, 0.009);
+    // 12 directional twisted aero turbine blades
+    const vaneGeo = makeConcaveSpokeGeometry(0.072, 0.044, 0.565, 0.038, 0.088, 0.009, 0.24);
+    const vaneFace = makeDiamondFaceStrip(0.034, 0.02, 0.54, 0.088, 0.023, 0.24);
     for (let i = 0; i < 12; i++) {
       const vane = new Group();
       vane.rotation.z = (i / 12) * Math.PI * 2;
       const blade = tag(new Mesh(vaneGeo), 'rim');
-      blade.position.set(0.06, 0.14, 0.045);
-      blade.rotation.z = -0.34;
-      blade.rotation.y = 0.22;
-      blade.rotation.x = 0.14;
+      blade.position.set(0.055, 0.135, 0.032);
+      blade.rotation.z = -0.32;
       vane.add(blade);
+
+      const strip = tag(new Mesh(vaneFace), 'lip');
+      strip.position.set(0.055, 0.145, 0.032);
+      strip.rotation.z = -0.32;
+      vane.add(strip);
+
       spinGroup.add(vane);
     }
     const aeroRing = tag(new Mesh(new TorusGeometry(0.47, 0.015, 10, 56)), 'darkHub');
-    aeroRing.position.z = 0.1;
+    aeroRing.position.z = 0.11;
     spinGroup.add(aeroRing);
   } else if (style === 'classic') {
-    // Retro BBS honeycomb lattice (16 beveled crisscrossing spokes + 24 lip bolts)
-    const latticeGeo = makeTaperedSpokeGeometry(0.032, 0.026, 0.555, 0.038, 0.006);
+    // Retro BBS honeycomb lattice (16 curved beveled crisscrossing spokes + 24 lip bolts)
+    const latticeGeo = makeConcaveSpokeGeometry(0.033, 0.026, 0.558, 0.038, 0.085, 0.006);
     for (let i = 0; i < 8; i++) {
       const cluster = new Group();
       cluster.rotation.z = (i / 8) * Math.PI * 2;
 
       const a = tag(new Mesh(latticeGeo), 'rim');
-      a.position.set(-0.04, 0.135, 0.025);
+      a.position.set(-0.04, 0.135, 0.028);
       a.rotation.z = 0.36;
-      a.rotation.x = 0.14;
       cluster.add(a);
 
       const b = tag(new Mesh(latticeGeo), 'rim');
-      b.position.set(0.04, 0.135, 0.025);
+      b.position.set(0.04, 0.135, 0.028);
       b.rotation.z = -0.36;
-      b.rotation.x = 0.14;
       cluster.add(b);
       spinGroup.add(cluster);
     }
@@ -360,30 +461,27 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
       spinGroup.add(bolt);
     }
   } else if (style === 'star') {
-    // 5 sculpted twisted star blades with recessed inner channels
-    const mainBladeGeo = makeTaperedSpokeGeometry(0.145, 0.088, 0.565, 0.056, 0.015);
-    const pocketGeo = makeTaperedSpokeGeometry(0.05, 0.026, 0.44, 0.022, 0.005);
-    const finGeo = makeTaperedSpokeGeometry(0.028, 0.018, 0.48, 0.026, 0.005);
+    // 5 sculpted twisted concave star blades with recessed inner channels
+    const mainBladeGeo = makeConcaveSpokeGeometry(0.148, 0.09, 0.568, 0.056, 0.118, 0.015, 0.14);
+    const pocketGeo = makeConcaveSpokeGeometry(0.05, 0.026, 0.44, 0.02, 0.105, 0.005, 0.14);
+    const finGeo = makeDiamondFaceStrip(0.032, 0.02, 0.51, 0.118, 0.036, 0.14);
     for (let i = 0; i < 5; i++) {
       const bladeGroup = new Group();
       bladeGroup.rotation.z = (i / 5) * Math.PI * 2;
 
       const blade = tag(new Mesh(mainBladeGeo), 'rim');
-      blade.position.set(0, 0.125, 0.015);
-      blade.rotation.x = 0.2;
-      blade.rotation.z = -0.09;
+      blade.position.set(0, 0.125, 0.004);
+      blade.rotation.z = -0.08;
       bladeGroup.add(blade);
 
       const recess = tag(new Mesh(pocketGeo), 'darkHub');
-      recess.position.set(0.006, 0.175, 0.058);
-      recess.rotation.x = 0.2;
-      recess.rotation.z = -0.09;
+      recess.position.set(0.006, 0.17, 0.042);
+      recess.rotation.z = -0.08;
       bladeGroup.add(recess);
 
       const leftEdge = tag(new Mesh(finGeo), 'lip');
-      leftEdge.position.set(-0.04, 0.16, 0.06);
-      leftEdge.rotation.x = 0.2;
-      leftEdge.rotation.z = -0.14;
+      leftEdge.position.set(-0.042, 0.152, 0.008);
+      leftEdge.rotation.z = -0.12;
       bladeGroup.add(leftEdge);
 
       spinGroup.add(bladeGroup);
@@ -392,35 +490,43 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
     accentRing.position.z = 0.148;
     spinGroup.add(accentRing);
   } else if (style === 'rally') {
-    // 15 crisp WRC multi-spokes with machined center collar ring
-    const spokeGeo = makeTaperedSpokeGeometry(0.036, 0.028, 0.565, 0.044, 0.007);
+    // 15 crisp WRC multi-spokes with subtle concave curve & center collar ring
+    const spokeGeo = makeConcaveSpokeGeometry(0.036, 0.028, 0.568, 0.044, 0.068, 0.007);
+    const spokeFace = makeDiamondFaceStrip(0.018, 0.014, 0.54, 0.068, 0.026);
     for (let i = 0; i < 15; i++) {
       const spoke = new Group();
       spoke.rotation.z = (i / 15) * Math.PI * 2;
       const bar = tag(new Mesh(spokeGeo), 'rim');
-      bar.position.set(0, 0.125, 0.04);
-      bar.rotation.x = 0.1;
+      bar.position.set(0, 0.125, 0.044);
       spoke.add(bar);
+
+      const strip = tag(new Mesh(spokeFace), 'lip');
+      strip.position.set(0, 0.135, 0.044);
+      spoke.add(strip);
+
       spinGroup.add(spoke);
     }
     const collar = tag(new Mesh(new TorusGeometry(0.245, 0.018, 12, 48)), 'lip');
     collar.position.z = 0.072;
     spinGroup.add(collar);
   } else if (style === 'beadlock') {
-    // 8 rugged armored spokes + heavy outer beadlock ring with 16 hex bolts
-    const armGeo = makeTaperedSpokeGeometry(0.112, 0.092, 0.53, 0.074, 0.013);
-    const ribGeo = makeTaperedSpokeGeometry(0.034, 0.028, 0.42, 0.028, 0.005);
+    // 8 rugged armored concave spokes + heavy outer beadlock ring with 16 hex bolts
+    const armGeo = makeConcaveSpokeGeometry(0.114, 0.094, 0.535, 0.074, 0.098, 0.013);
+    const ribGeo = makeConcaveSpokeGeometry(0.034, 0.028, 0.42, 0.026, 0.085, 0.005);
+    const faceGeo = makeDiamondFaceStrip(0.076, 0.06, 0.495, 0.098, 0.042);
     for (let i = 0; i < 8; i++) {
       const armGroup = new Group();
       armGroup.rotation.z = (i / 8) * Math.PI * 2;
       const arm = tag(new Mesh(armGeo), 'rim');
       arm.position.set(0, 0.12, -0.004);
-      arm.rotation.x = 0.16;
       armGroup.add(arm);
+
+      const face = tag(new Mesh(faceGeo), 'lip');
+      face.position.set(0, 0.132, -0.004);
+      armGroup.add(face);
 
       const rib = tag(new Mesh(ribGeo), 'darkHub');
       rib.position.set(0, 0.165, 0.048);
-      rib.rotation.x = 0.16;
       armGroup.add(rib);
 
       spinGroup.add(armGroup);
@@ -448,7 +554,7 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
     dishRing.position.z = 0.116;
     spinGroup.add(dishRing);
 
-    const ventGeo = makeTaperedSpokeGeometry(0.042, 0.026, 0.145, 0.022, 0.004);
+    const ventGeo = makeConcaveSpokeGeometry(0.042, 0.026, 0.145, 0.022, 0, 0.004);
     for (let i = 0; i < 16; i++) {
       const ventGroup = new Group();
       ventGroup.rotation.z = (i / 16) * Math.PI * 2;
@@ -472,23 +578,27 @@ export function buildWheelAssembly(style: RimStyle, mats: WheelMaterials): Group
       spinGroup.add(rivet);
     }
   } else {
-    // split — 5 bold asymmetric twin-blade forged supercar spokes
-    const primaryGeo = makeTaperedSpokeGeometry(0.062, 0.044, 0.575, 0.056, 0.011);
-    const accentGeo = makeTaperedSpokeGeometry(0.042, 0.03, 0.575, 0.05, 0.009);
+    // split — 5 bold asymmetric twin-blade curved forged supercar spokes
+    const primaryGeo = makeConcaveSpokeGeometry(0.064, 0.046, 0.572, 0.056, 0.105, 0.011);
+    const primaryFace = makeDiamondFaceStrip(0.036, 0.024, 0.548, 0.105, 0.034);
+    const accentGeo = makeConcaveSpokeGeometry(0.042, 0.03, 0.572, 0.05, 0.105, 0.009);
     for (let i = 0; i < 5; i++) {
       const twin = new Group();
       twin.rotation.z = (i / 5) * Math.PI * 2;
 
       const b1 = tag(new Mesh(primaryGeo), 'rim');
-      b1.position.set(-0.052, 0.12, 0.03);
+      b1.position.set(-0.052, 0.12, 0.016);
       b1.rotation.z = 0.12;
-      b1.rotation.x = 0.16;
       twin.add(b1);
 
+      const f1 = tag(new Mesh(primaryFace), 'lip');
+      f1.position.set(-0.052, 0.132, 0.016);
+      f1.rotation.z = 0.12;
+      twin.add(f1);
+
       const b2 = tag(new Mesh(accentGeo), 'lip');
-      b2.position.set(0.056, 0.12, 0.028);
+      b2.position.set(0.056, 0.12, 0.014);
       b2.rotation.z = -0.14;
-      b2.rotation.x = 0.16;
       twin.add(b2);
       spinGroup.add(twin);
     }

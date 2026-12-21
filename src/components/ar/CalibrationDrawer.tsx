@@ -201,6 +201,15 @@ export function CalibrationDrawer({
           />
 
           <Slider
+            label="Recorte guardabarros"
+            value={calibration.fenderCut}
+            min={0}
+            max={0.48}
+            step={0.01}
+            onChange={(v) => dispatch({ type: 'set', field: 'fenderCut', value: v })}
+          />
+
+          <Slider
             label="Máscara rin viejo"
             value={calibration.maskOpacity}
             min={0}

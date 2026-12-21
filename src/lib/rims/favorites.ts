@@ -20,6 +20,7 @@ export type SavedLook = {
   dropMm?: number;
   camber?: number;
   rearScale?: number;
+  fenderCut?: number;
   compareModelId?: RimModelId | null;
   compareFinish?: Finish | null;
   showSpecCard?: boolean;

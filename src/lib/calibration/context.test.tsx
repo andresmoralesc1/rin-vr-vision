@@ -19,6 +19,29 @@ describe('useCalibration', () => {
     expect(result.current.calibration.finish).toBe('silver');
   });
 
+  it('supports undo and redo across calibration edits', () => {
+    const { result } = renderHook(() => useCalibration(), { wrapper: CalibrationProvider });
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(false);
+
+    act(() => {
+      result.current.dispatch({ type: 'finish', value: 'bronze' });
+    });
+    expect(result.current.calibration.finish).toBe('bronze');
+    expect(result.current.canUndo).toBe(true);
+
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.calibration.finish).toBe('chrome');
+    expect(result.current.canRedo).toBe(true);
+
+    act(() => {
+      result.current.redo();
+    });
+    expect(result.current.calibration.finish).toBe('bronze');
+  });
+
   it('throws when used outside a CalibrationProvider', () => {
     // Suppress the React error boundary log — this throw is expected.
     const consoleErr = console.error;

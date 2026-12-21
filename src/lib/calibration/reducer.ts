@@ -17,6 +17,8 @@ export type Calibration = {
   rimSize: RimSizeInches;
   /** Soft curved shadow arch over the top edge of the tire for wheel-arch depth. */
   fenderShadow: number;
+  /** Depth-buffer upper wheel-arch clip (0–0.48) so wheels tuck behind the car fender. */
+  fenderCut: number;
   /** Dark backing disc opacity behind spokes to hide the original rim. */
   maskOpacity: number;
   /** Perspective scale multiplier for the second (rear/far) wheel in 3/4 views. */
@@ -52,6 +54,7 @@ export const INITIAL_CALIBRATION: Calibration = {
   caliper: 'red',
   rimSize: 19,
   fenderShadow: 0.45,
+  fenderCut: 0,
   maskOpacity: 0.72,
   rearScale: 1.0,
   dualMode: false,

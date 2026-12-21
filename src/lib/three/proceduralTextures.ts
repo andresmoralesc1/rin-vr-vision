@@ -6,6 +6,8 @@ export type WheelTextureSet = {
   rotorColor: CanvasTexture;
   rotorBump: CanvasTexture;
   metalBrush: CanvasTexture;
+  carbonColor: CanvasTexture;
+  carbonBump: CanvasTexture;
   dispose: () => void;
 };
 
@@ -111,6 +113,16 @@ export function createWheelTextureSet(maxAnisotropy = 4): WheelTextureSet {
       tb.lineTo(x + 10, 160);
       tb.stroke();
     }
+
+    // Subtle radial sidewall rib bands for the Lathe sport tire profile
+    tb.strokeStyle = 'rgba(255,255,255,0.14)';
+    tb.lineWidth = 2;
+    [22, 34, 222, 234].forEach((y) => {
+      tb.beginPath();
+      tb.moveTo(0, y);
+      tb.lineTo(512, y);
+      tb.stroke();
+    });
 
     // Fine rubber grain
     for (let i = 0; i < 1800; i++) {
@@ -226,15 +238,85 @@ export function createWheelTextureSet(maxAnisotropy = 4): WheelTextureSet {
     }
   }
 
+  // 4. Seamless 2x2 twill 3K carbon-fiber weave (color + dome bump map)
+  const [carbonColorCanvas, cc] = makeCanvas(256, 256);
+  const [carbonBumpCanvas, cb] = makeCanvas(256, 256);
+  if (cc && cb) {
+    const cell = 16; // 16x16 grid across 256px (clean 2x2 twill modulo 4)
+    const cells = 256 / cell;
+    for (let gy = 0; gy < cells; gy++) {
+      for (let gx = 0; gx < cells; gx++) {
+        const px = gx * cell;
+        const py = gy * cell;
+        const warpOnTop = (gx + gy) % 4 < 2;
+
+        if (warpOnTop) {
+          // Horizontal bundle catching bright overhead specular
+          const cg = cc.createLinearGradient(px, py, px, py + cell);
+          cg.addColorStop(0, '#14171d');
+          cg.addColorStop(0.28, '#4a515d');
+          cg.addColorStop(0.5, '#687182');
+          cg.addColorStop(0.72, '#424854');
+          cg.addColorStop(1, '#101217');
+          cc.fillStyle = cg;
+          cc.fillRect(px, py, cell, cell);
+
+          // Micro longitudinal filaments
+          cc.fillStyle = 'rgba(255,255,255,0.06)';
+          cc.fillRect(px, py + 4, cell, 1);
+          cc.fillRect(px, py + 11, cell, 1);
+
+          const bg = cb.createLinearGradient(px, py, px, py + cell);
+          bg.addColorStop(0, '#2a2a2a');
+          bg.addColorStop(0.5, '#e8e8e8');
+          bg.addColorStop(1, '#2a2a2a');
+          cb.fillStyle = bg;
+          cb.fillRect(px, py, cell, cell);
+        } else {
+          // Vertical bundle subtly recessed & cooler tone
+          const cg = cc.createLinearGradient(px, py, px + cell, py);
+          cg.addColorStop(0, '#0d0f14');
+          cg.addColorStop(0.28, '#282d36');
+          cg.addColorStop(0.5, '#3b424f');
+          cg.addColorStop(0.72, '#252a32');
+          cg.addColorStop(1, '#0b0d11');
+          cc.fillStyle = cg;
+          cc.fillRect(px, py, cell, cell);
+
+          cc.fillStyle = 'rgba(255,255,255,0.04)';
+          cc.fillRect(px + 4, py, 1, cell);
+          cc.fillRect(px + 11, py, 1, cell);
+
+          const bg = cb.createLinearGradient(px, py, px + cell, py);
+          bg.addColorStop(0, '#1e1e1e');
+          bg.addColorStop(0.5, '#c4c4c4');
+          bg.addColorStop(1, '#1e1e1e');
+          cb.fillStyle = bg;
+          cb.fillRect(px, py, cell, cell);
+        }
+
+        // Crisp dark micro-seam between intersecting tows
+        cc.strokeStyle = 'rgba(4,5,7,0.45)';
+        cc.lineWidth = 1;
+        cc.strokeRect(px + 0.5, py + 0.5, cell - 1, cell - 1);
+      }
+    }
+  }
+
   const tireColor = finalizeTexture(tireColorCanvas, true, aniso);
   const tireBump = finalizeTexture(tireBumpCanvas, false, aniso);
   const rotorColor = finalizeTexture(rotorColorCanvas, true, aniso);
   const rotorBump = finalizeTexture(rotorBumpCanvas, false, aniso);
   const metalBrush = finalizeTexture(brushCanvas, false, aniso);
+  const carbonColor = finalizeTexture(carbonColorCanvas, true, aniso);
+  const carbonBump = finalizeTexture(carbonBumpCanvas, false, aniso);
 
-  // Repeat tire tread evenly around torus circumference
+  // Repeat tire tread evenly around wheel circumference
   tireColor.repeat.set(4, 1);
   tireBump.repeat.set(4, 1);
+  // Tight 3K weave repeat across forged spokes and barrel
+  carbonColor.repeat.set(5, 5);
+  carbonBump.repeat.set(5, 5);
 
   return {
     tireColor,
@@ -242,12 +324,16 @@ export function createWheelTextureSet(maxAnisotropy = 4): WheelTextureSet {
     rotorColor,
     rotorBump,
     metalBrush,
+    carbonColor,
+    carbonBump,
     dispose() {
       tireColor.dispose();
       tireBump.dispose();
       rotorColor.dispose();
       rotorBump.dispose();
       metalBrush.dispose();
+      carbonColor.dispose();
+      carbonBump.dispose();
     },
   };
 }
