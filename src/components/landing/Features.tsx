@@ -53,7 +53,7 @@ export function Features() {
             </p>
           </div>
           <p className="mt-6 border-t border-white/10 pt-4 text-xs tabular-nums text-text-muted">
-            14 acabados PBR · 5 mordazas
+            16 acabados PBR · 5 mordazas
           </p>
         </div>
 

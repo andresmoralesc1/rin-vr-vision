@@ -41,7 +41,7 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
             role="group"
             aria-label="Filtrar por apernadura PCD"
           >
-            <span className="mr-0.5 shrink-0 text-[11px] font-medium text-text-muted">PCD</span>
+            <span className="mr-0.5 shrink-0 text-[11px] font-medium text-zinc-400">PCD</span>
             {PCD_FILTERS.map((opt) => {
               const active = !selectedVehicle && pcd === opt;
               return (
@@ -53,10 +53,10 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
                     setVehicleId('');
                     setPcd(opt);
                   }}
-                  className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+                  className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                     active
-                      ? 'bg-white/15 text-text-primary'
-                      : 'text-text-muted hover:bg-white/5 hover:text-text-primary'
+                      ? 'bg-white text-black'
+                      : 'text-zinc-400 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   {opt}
@@ -65,7 +65,7 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
             })}
           </div>
 
-          <label className="flex shrink-0 items-center gap-1 text-text-muted">
+          <label className="flex shrink-0 items-center gap-1 text-zinc-400">
             <span className="sr-only">Filtrar por vehículo</span>
             <select
               value={vehicleId}
@@ -88,7 +88,7 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
                 }
               }}
               aria-label="Mi auto"
-              className="min-h-[34px] max-w-[148px] rounded-md border border-white/15 bg-bg-primary/90 px-2.5 py-1 text-base font-medium text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary sm:text-[11px]"
+              className="min-h-[34px] max-w-[148px] rounded-full border border-white/10 bg-zinc-900 px-3 py-1 text-base font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:text-[11px]"
             >
               <option value="">Mi auto (todos)</option>
               {VEHICLES.map((v) => (
@@ -102,7 +102,7 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
       )}
 
       {selectedVehicle && (!compact || filtersOpen) && (
-        <p className="px-0.5 text-[11px] text-accent-success">
+        <p className="px-1 text-[11px] text-emerald-400">
           Compatible {selectedVehicle.label} · {selectedVehicle.pcd} · {selectedVehicle.offsetNote} ·{' '}
           {selectedVehicle.recommendedSizes.join('/')} &quot;
         </p>
@@ -115,10 +115,10 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
             onClick={() => setFiltersOpen((v) => !v)}
             aria-expanded={filtersOpen}
             aria-label="Filtrar rines por PCD o vehículo"
-            className={`inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+            className={`inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-2xl px-2.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
               filtersOpen || hasActiveFilter
-                ? 'bg-white/15 text-text-primary'
-                : 'bg-white/5 text-text-muted hover:bg-white/10 hover:text-text-primary'
+                ? 'bg-white text-black'
+                : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
             }`}
           >
             <svg
@@ -152,16 +152,16 @@ export function RimPicker({ compact = false }: { compact?: boolean }) {
                 aria-label={r.label}
                 aria-pressed={active}
                 data-style={r.style}
-                className={`flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+                className={`flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl px-3 py-2 text-xs font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${
                   active
-                    ? 'bg-accent-solid text-white shadow-sm'
-                    : 'bg-white/5 text-text-primary hover:bg-white/10'
+                    ? 'bg-white text-black shadow-sm'
+                    : 'bg-white/5 text-zinc-200 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <RimIcon
                   style={r.style}
                   size={18}
-                  className={active ? 'text-white' : 'text-zinc-300'}
+                  className={active ? 'text-black' : 'text-zinc-300'}
                 />
                 <span>{r.label}</span>
               </button>

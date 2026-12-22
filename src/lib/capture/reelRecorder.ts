@@ -177,7 +177,7 @@ export function recordComparisonReel(opts: {
       ctx.fillStyle = grad;
       ctx.fillRect(0, yTop - 20, width, barH + 20);
 
-      ctx.fillStyle = '#3B82F6';
+      ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(padX, yTop + barH * 0.24, 3, barH * 0.52);
 
       const titleSize = Math.max(13, Math.round(barH * 0.26));

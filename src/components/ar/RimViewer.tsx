@@ -38,20 +38,15 @@ import {
 } from '@/lib/three/lightSampler';
 import { useCalibration } from '@/lib/calibration/context';
 import { getRim, type RimStyle } from '@/lib/rims/catalog';
-import type { RimSizeInches } from '@/lib/calibration/reducer';
+import { RIM_SIZE_SCALE_MAP } from '@/lib/detect/wheelGeometry';
 
-const RIM_SIZE_SCALE: Record<RimSizeInches, number> = {
-  17: 0.91,
-  18: 0.96,
-  19: 1.0,
-  20: 1.06,
-};
+const RIM_SIZE_SCALE = RIM_SIZE_SCALE_MAP;
 
 function StudioEnvironment({ lightEstimate }: { lightEstimate: SceneLightEstimate }) {
   const { gl, scene } = useThree();
 
   // Memoize rounded tint key so PMREM only re-bakes on meaningful light changes
-  const envKey = `${lightEstimate.skyHex}|${lightEstimate.horizonHex}|${lightEstimate.groundHex}|${Math.round(lightEstimate.keyLightPos[0])}|${Math.round(lightEstimate.contrast * 10)}`;
+  const envKey = `${lightEstimate.skyHex}|${lightEstimate.horizonHex}|${lightEstimate.groundHex}|${Math.round(lightEstimate.keyLightPos[0])}|${Math.round(lightEstimate.contrast * 10)}|${lightEstimate.colorTemp}|${lightEstimate.sceneMood}`;
 
   useEffect(() => {
     const pmrem = new PMREMGenerator(gl);
@@ -542,6 +537,7 @@ function WheelRig({
   const rigRef = useRef<Group>(null);
   const leftRef = useRef<Group>(null);
   const rightRef = useRef<Group>(null);
+  const wasHiddenRef = useRef(true);
   const [loadedGlb, setLoadedGlb] = useState<{ url: string; group: Group } | null>(null);
   const { calibration } = useCalibration();
   const { viewport } = useThree();
@@ -607,10 +603,17 @@ function WheelRig({
   useFrame((_, delta) => {
     if (!rigRef.current) return;
     rigRef.current.visible = !hidden;
+    if (hidden) {
+      wasHiddenRef.current = true;
+      return;
+    }
+
+    const snap = wasHiddenRef.current;
+    wasHiddenRef.current = false;
 
     const targetX = calibration.x * (viewport.width / 2);
     const targetY = -calibration.y * (viewport.height / 2) + dropOffsetY;
-    const smooth = 1 - Math.exp(-Math.min(delta, 0.08) * 18);
+    const smooth = snap ? 1 : 1 - Math.exp(-Math.min(delta, 0.08) * 18);
 
     rigRef.current.position.x += (targetX - rigRef.current.position.x) * smooth;
     rigRef.current.position.y += (targetY - rigRef.current.position.y) * smooth;

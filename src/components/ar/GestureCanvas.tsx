@@ -114,8 +114,8 @@ export function GestureCanvas() {
         let delta = angle - lastAngle.current;
         if (delta > 180) delta -= 360;
         if (delta < -180) delta += 360;
-        // Twist adjusts road-tilt (roll) so rims stay aligned naturally without vanishing edge-on.
-        nextRoll = clamp(current.roll + delta, -45, 45);
+        // Negate screen-plane angle delta so clockwise twist lowers the right wheel (matches Three.js +Y up).
+        nextRoll = clamp(current.roll - delta, -45, 45);
         dispatch({ type: 'set', field: 'roll', value: nextRoll });
       }
 

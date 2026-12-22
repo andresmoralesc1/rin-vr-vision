@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { estimateDualWheelPose, estimateYawFromEllipse } from './wheelGeometry';
+import {
+  computeScaleFromRadiusNorm,
+  estimateDualWheelPose,
+  estimateYawFromEllipse,
+} from './wheelGeometry';
 
 describe('wheelGeometry', () => {
   it('returns 0° yaw for a circular profile wheel', () => {
@@ -33,5 +37,13 @@ describe('wheelGeometry', () => {
     expect(pose.rearScale).toBeCloseTo(0.8, 2);
     expect(pose.rollDeg).toBeGreaterThan(0);
     expect(pose.yawDeg).toBeLessThan(0);
+  });
+
+  it('scales detected wheel radius accurately across rim diameter presets', () => {
+    const s17 = computeScaleFromRadiusNorm(0.1, 1280, 720, 17);
+    const s19 = computeScaleFromRadiusNorm(0.1, 1280, 720, 19);
+    const s20 = computeScaleFromRadiusNorm(0.1, 1280, 720, 20);
+    expect(s17).toBeGreaterThan(s19);
+    expect(s19).toBeGreaterThan(s20);
   });
 });

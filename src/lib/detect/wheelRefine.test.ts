@@ -60,6 +60,22 @@ describe('refineWheelsFromImageData', () => {
     expect(refined!.featureConfidence).toBeGreaterThan(0.25);
   });
 
+  it('estimates the outer tire radius instead of shrinking to the bright inner rim lip', () => {
+    const img = makeSyntheticCarImage(
+      320,
+      180,
+      { cx: 92, cy: 130, r: 28 },
+      { cx: 228, cy: 130, r: 28 },
+    );
+
+    const refined = refineWheelsFromImageData(img, { x: 20, y: 40, width: 280, height: 120 });
+    expect(refined).not.toBeNull();
+    const ryPx = refined!.frontWheel.ry * 180;
+    // Must stay near the real outer tire radius (28px), NOT shrink to the inner alloy lip (18px).
+    expect(ryPx).toBeGreaterThanOrEqual(23);
+    expect(ryPx).toBeLessThanOrEqual(33);
+  });
+
   it('returns null on blank uniform frames with no wheel features', () => {
     const blank = {
       width: 160,

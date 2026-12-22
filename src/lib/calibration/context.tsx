@@ -48,12 +48,13 @@ export function CalibrationProvider({ children }: { children: React.ReactNode })
 
       const last = lastActionRef.current;
       const actionField = action.type === 'set' ? action.field : undefined;
+      const coalesceWindow = action.type === 'autoCalibrate' ? 800 : COALESCE_MS;
       const shouldCoalesce =
         last !== null &&
-        now - last.at < COALESCE_MS &&
+        now - last.at < coalesceWindow &&
         last.type === action.type &&
         last.field === actionField &&
-        action.type === 'set';
+        (action.type === 'set' || action.type === 'autoCalibrate');
 
       lastActionRef.current = { type: action.type, field: actionField, at: now };
 

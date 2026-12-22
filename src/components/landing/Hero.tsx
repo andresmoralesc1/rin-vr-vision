@@ -6,19 +6,17 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 
 import heroBackdrop from '@/assets/images/hero_automotive_backdrop_1797737198976.jpg';
-import rimChrome from '@/assets/images/rim_finish_chrome_1797737199735.jpg';
-import rimMatteBlack from '@/assets/images/rim_finish_matte_black_1797737200313.jpg';
 import rimSilver from '@/assets/images/rim_finish_silver_1797737200393.jpg';
-import rimGunmetal from '@/assets/images/rim_finish_gunmetal_1797739840955.jpg';
-import rimBronze from '@/assets/images/rim_finish_bronze_1797739840546.jpg';
-import rimGold from '@/assets/images/rim_finish_gold_1797739839762.jpg';
-import rimCandyRed from '@/assets/images/rim_finish_candy_red_1797739840571.jpg';
-import rimCobalt from '@/assets/images/rim_finish_cobalt_1797739841664.jpg';
+import rimMatteBlack from '@/assets/images/hero_rim_matte_black_1797949142658.jpg';
+import rimGunmetal from '@/assets/images/hero_rim_gunmetal_1797949144630.jpg';
+import rimBronze from '@/assets/images/hero_rim_bronze_1797949143885.jpg';
+import rimGold from '@/assets/images/hero_rim_gold_1797949144644.jpg';
+import rimCandyRed from '@/assets/images/hero_rim_candy_red_1797949145682.jpg';
+import rimCobalt from '@/assets/images/hero_rim_cobalt_1797949145248.jpg';
 
 type FinishId =
-  | 'chrome'
-  | 'matte'
   | 'silver'
+  | 'matte'
   | 'gunmetal'
   | 'bronze'
   | 'gold'
@@ -36,12 +34,12 @@ interface FinishOption {
 
 const FINISHES: FinishOption[] = [
   {
-    id: 'chrome',
-    label: 'Chrome',
-    spec: 'Acabado espejo · Reflexión alta',
-    swatchClass: 'bg-gradient-to-br from-white via-zinc-300 to-zinc-500',
-    image: rimChrome,
-    alt: 'Rin forjado multirradio con acabado chrome espejo en estudio oscuro',
+    id: 'silver',
+    label: 'Plata',
+    spec: 'Aluminio cepillado · Grano fino',
+    swatchClass: 'bg-gradient-to-br from-slate-200 via-slate-300 to-slate-500',
+    image: rimSilver,
+    alt: 'Rin forjado de 10 radios en acabado plata cepillado con llanta deportiva Michelin',
   },
   {
     id: 'matte',
@@ -49,15 +47,7 @@ const FINISHES: FinishOption[] = [
     spec: 'Pintura satinada · Perfil discreto',
     swatchClass: 'bg-gradient-to-br from-zinc-600 via-zinc-800 to-zinc-950',
     image: rimMatteBlack,
-    alt: 'Rin forjado multirradio con acabado negro mate satinado en estudio oscuro',
-  },
-  {
-    id: 'silver',
-    label: 'Plata',
-    spec: 'Aluminio cepillado · Grano fino',
-    swatchClass: 'bg-gradient-to-br from-slate-200 via-slate-300 to-slate-500',
-    image: rimSilver,
-    alt: 'Rin forjado multirradio con acabado plata cepillado en estudio oscuro',
+    alt: 'Mismo rin forjado de 10 radios en acabado negro mate satinado con llanta Michelin',
   },
   {
     id: 'gunmetal',
@@ -65,7 +55,7 @@ const FINISHES: FinishOption[] = [
     spec: 'Titanio oscuro · Brillo metálico',
     swatchClass: 'bg-gradient-to-br from-zinc-400 via-zinc-600 to-zinc-800',
     image: rimGunmetal,
-    alt: 'Rin forjado multirradio con acabado grafito titanio oscuro en estudio',
+    alt: 'Mismo rin forjado de 10 radios en acabado grafito titanio oscuro con llanta Michelin',
   },
   {
     id: 'bronze',
@@ -73,7 +63,7 @@ const FINISHES: FinishOption[] = [
     spec: 'Motorsport satinado · Tono cálido',
     swatchClass: 'bg-gradient-to-br from-amber-300/80 via-amber-700 to-stone-900',
     image: rimBronze,
-    alt: 'Rin forjado multirradio con acabado bronce satinado en estudio oscuro',
+    alt: 'Mismo rin forjado de 10 radios en acabado bronce satinado con llanta Michelin',
   },
   {
     id: 'gold',
@@ -81,28 +71,28 @@ const FINISHES: FinishOption[] = [
     spec: 'Anodizado clásico · Reflejo cálido',
     swatchClass: 'bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700',
     image: rimGold,
-    alt: 'Rin forjado multirradio con acabado oro anodizado en estudio oscuro',
+    alt: 'Mismo rin forjado de 10 radios en acabado oro anodizado con llanta Michelin',
   },
   {
     id: 'candy-red',
     label: 'Rojo candy',
-    spec: 'Carmesí metalizado · Borde pulido',
+    spec: 'Carmesí metalizado · Alto brillo',
     swatchClass: 'bg-gradient-to-br from-red-400 via-red-600 to-red-950',
     image: rimCandyRed,
-    alt: 'Rin forjado multirradio con acabado rojo candy brillante y borde pulido',
+    alt: 'Mismo rin forjado de 10 radios en acabado rojo candy metalizado con llanta Michelin',
   },
   {
     id: 'cobalt',
     label: 'Azul cobalto',
-    spec: 'Anodizado eléctrico · Borde pulido',
+    spec: 'Anodizado eléctrico · Alto contraste',
     swatchClass: 'bg-gradient-to-br from-sky-300 via-blue-600 to-blue-950',
     image: rimCobalt,
-    alt: 'Rin forjado multirradio con acabado azul cobalto metalizado y borde pulido',
+    alt: 'Mismo rin forjado de 10 radios en acabado azul cobalto anodizado con llanta Michelin',
   },
 ];
 
 export function Hero() {
-  const [selectedId, setSelectedId] = useState<FinishId>('chrome');
+  const [selectedId, setSelectedId] = useState<FinishId>('silver');
   const activeIndex = Math.max(
     0,
     FINISHES.findIndex((f) => f.id === selectedId),
@@ -152,7 +142,7 @@ export function Hero() {
         {/* Left column: clear editorial hierarchy & single primary action */}
         <div className="flex flex-col items-start lg:col-span-6">
           <p className="mb-4 text-sm font-medium text-text-muted">
-            WebAR · 10 modelos 3D · 14 acabados metálicos
+            WebAR · 10 modelos 3D · 16 acabados metálicos
           </p>
 
           <h1 className="mb-5 text-[clamp(2.25rem,4.4vw,3.75rem)] font-bold leading-[1.06] tracking-tight text-text-primary [text-wrap:balance]">
@@ -160,7 +150,7 @@ export function Hero() {
           </h1>
 
           <p className="mb-8 max-w-lg text-base leading-relaxed text-zinc-300 sm:text-lg">
-            Apunta la cámara a tu auto o sube una foto y prueba 10 diseños forjados en 14 acabados
+            Apunta la cámara a tu auto o sube una foto y prueba 10 diseños forjados en 16 acabados
             con comparador Antes y Después, directo desde el navegador.
           </p>
 
@@ -209,7 +199,7 @@ export function Hero() {
           </div>
         </div>
 
-        {/* Right column: interactive 8-finish studio showcase */}
+        {/* Right column: interactive 7-finish same-angle studio showcase */}
         <div className="lg:col-span-6">
           <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0D0D0F]/90 shadow-2xl shadow-black/60 backdrop-blur-md">
             <div
@@ -226,10 +216,10 @@ export function Hero() {
                     src={finish.image}
                     alt={finish.alt}
                     fill
-                    priority={finish.id === 'chrome'}
+                    priority={finish.id === 'silver'}
                     sizes="(max-width: 1024px) 100vw, 50vw"
                     referrerPolicy="no-referrer"
-                    className={`object-cover transition-opacity duration-300 ${
+                    className={`object-cover transition-opacity duration-200 ${
                       isActive ? 'opacity-100' : 'pointer-events-none opacity-0'
                     }`}
                   />
@@ -257,7 +247,7 @@ export function Hero() {
                     href={`/app?finish=${activeFinish.id === 'matte' ? 'matte-black' : activeFinish.id}`}
                     className="whitespace-nowrap text-xs font-semibold text-accent-primary underline-offset-4 transition-colors hover:underline focus:outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-accent-primary"
                   >
-                    Ver los 14 →
+                    Ver los 16 →
                   </Link>
                 </div>
               </div>

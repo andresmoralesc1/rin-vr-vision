@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { estimateDualWheelPose } from '@/lib/detect/wheelGeometry';
+import { computeScaleFromRadiusNorm, estimateDualWheelPose } from '@/lib/detect/wheelGeometry';
 
 export type TwoTapResult = {
   x: number;
@@ -15,6 +15,7 @@ type Point = { x: number; y: number };
 type Props = {
   sourceRef: React.RefObject<HTMLVideoElement | HTMLImageElement | null>;
   contain: boolean;
+  rimSize?: 17 | 18 | 19 | 20;
   onApply: (result: TwoTapResult) => void;
   onCancel: () => void;
 };
@@ -27,7 +28,7 @@ const LOUPE_ZOOM = 2.2;
  * Users tap/drag the center of the front and rear wheels to lock dual-wheel
  * placement, wheelbase spacing, viewport-accurate scale, and road-tilt angle.
  */
-export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) {
+export function TwoTapAligner({ sourceRef, contain, rimSize = 19, onApply, onCancel }: Props) {
   const [p1, setP1] = useState<Point | null>(null);
   const [p2, setP2] = useState<Point | null>(null);
   const [dragging, setDragging] = useState<'p1' | 'p2' | null>(null);
@@ -177,6 +178,12 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
     );
   }, [p1, p2, stageSize]);
 
+  const liveRadiusNorm = useMemo(() => {
+    if (!p1 || !p2) return 0;
+    const spacing = Math.max(0.18, Math.min(0.9, Math.abs(p2.x - p1.x)));
+    return Math.max(0.045, Math.min(0.16, spacing * 0.125));
+  }, [p1, p2]);
+
   const handleApply = () => {
     if (!p1 || !p2) return;
     const rect = stageRef.current?.getBoundingClientRect();
@@ -197,10 +204,7 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
       viewH,
     );
 
-    // Match RimViewer perspective camera math so wheel diameter fits portrait & landscape accurately.
-    const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-    const vpWidth = vpHeight * (Math.max(1, viewW) / Math.max(1, viewH));
-    const scale = Math.max(0.2, Math.min(1.6, (estRadiusNorm * 2 * vpWidth) / 1.67));
+    const scale = computeScaleFromRadiusNorm(estRadiusNorm, viewW, viewH, rimSize);
 
     onApply({
       x: centerX * 2 - 1,
@@ -236,25 +240,37 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
             y1={`${p1.y * 100}%`}
             x2={`${p2.x * 100}%`}
             y2={`${p2.y * 100}%`}
-            stroke="#3B82F6"
-            strokeWidth="2"
-            strokeDasharray="6 4"
+            stroke="rgba(255,255,255,0.85)"
+            strokeWidth="1.5"
+            strokeDasharray="6 5"
           />
         </svg>
       )}
 
-      {/* Draggable wheel center pins */}
+      {/* Draggable wheel center pins + live estimated wheel preview rings */}
       {[
         { key: 'p1', pt: p1, label: '1' },
         { key: 'p2', pt: p2, label: '2' },
       ].map(({ key, pt, label }) =>
         pt ? (
-          <div
-            key={key}
-            style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
-            className="pointer-events-none absolute flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-accent-primary bg-black/40 text-xs font-bold text-white shadow-lg"
-          >
-            {label}
+          <div key={key}>
+            {p1 && p2 && liveRadiusNorm > 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  left: `${pt.x * 100}%`,
+                  top: `${pt.y * 100}%`,
+                  width: `${liveRadiusNorm * 200}%`,
+                }}
+                className="pointer-events-none absolute aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-white/55 bg-white/5"
+              />
+            )}
+            <div
+              style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+              className="pointer-events-none absolute flex size-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-black/50 text-xs font-semibold text-white shadow-lg backdrop-blur-sm"
+            >
+              {label}
+            </div>
           </div>
         ) : null,
       )}
@@ -273,22 +289,22 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
           <canvas ref={loupeCanvasRef} width={LOUPE_SIZE} height={LOUPE_SIZE} className="size-full" />
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-accent-primary/80"
+            className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/80"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-accent-primary/80"
+            className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/80"
           />
         </div>
       )}
 
       {/* Top instruction bar */}
       <div className="pt-safe pointer-events-none absolute inset-x-4 top-2 flex flex-col items-center gap-1.5">
-        <div className="rounded-lg border border-white/15 bg-black/80 px-4 py-2 text-center text-xs font-semibold text-white shadow-xl backdrop-blur">
+        <div className="rounded-full border border-white/10 bg-black/60 px-4 py-2 text-center text-xs font-medium text-white shadow-xl backdrop-blur-xl">
           {instruction}
         </div>
         {livePose && (
-          <div className="rounded-sm border border-accent-primary/40 bg-black/75 px-3 py-1 text-[11px] font-medium tabular-nums text-accent-primary">
+          <div className="rounded-full border border-white/10 bg-black/60 px-3 py-1 text-[11px] font-medium tabular-nums text-white/90 backdrop-blur-xl">
             Inclinación eje: {livePose.rollDeg > 0 ? `+${livePose.rollDeg.toFixed(1)}` : livePose.rollDeg.toFixed(1)}°
           </div>
         )}
@@ -297,12 +313,12 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
       {/* Bottom confirm / reset / cancel bar */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute inset-x-4 bottom-[max(1.25rem,env(safe-area-inset-bottom))] mx-auto flex max-w-sm items-center justify-center gap-2 rounded-xl border border-white/15 bg-bg-surface/95 p-2 shadow-2xl backdrop-blur"
+        className="absolute inset-x-4 bottom-[max(1.25rem,env(safe-area-inset-bottom))] mx-auto flex max-w-sm items-center justify-center gap-2 rounded-full border border-white/10 bg-black/60 p-1.5 shadow-2xl backdrop-blur-xl"
       >
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-[44px] flex-1 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-text-primary hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+          className="min-h-[44px] flex-1 rounded-full px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           Cancelar
         </button>
@@ -313,7 +329,7 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
               setP1(null);
               setP2(null);
             }}
-            className="min-h-[44px] rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+            className="min-h-[44px] rounded-full bg-white/10 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             Reiniciar
           </button>
@@ -322,7 +338,7 @@ export function TwoTapAligner({ sourceRef, contain, onApply, onCancel }: Props) 
           type="button"
           onClick={handleApply}
           disabled={!p1 || !p2}
-          className="min-h-[44px] flex-1 rounded-lg bg-accent-solid px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-solid-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary disabled:opacity-40"
+          className="min-h-[44px] flex-1 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40"
         >
           Aplicar
         </button>

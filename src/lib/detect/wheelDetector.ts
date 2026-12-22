@@ -40,13 +40,19 @@ export type WheelAnchor = {
   radius: number;
   /** 0..1 detector confidence. UI can drop below 0.35. */
   confidence: number;
-  source: 'detected' | 'fallback';
+  source: 'detected' | 'fallback' | 'ai';
   /** Optional detected front wheel coordinate (0..1). */
   frontWheel?: { x: number; y: number };
   /** Optional detected rear wheel coordinate (0..1). */
   rearWheel?: { x: number; y: number };
   /** Normalized wheelbase distance between front and rear wheels (0..1). */
   wheelSpacing?: number;
+  /** True when only a single close-up wheel was detected. */
+  singleWheel?: boolean;
+  /** Optional short vehicle label from vision AI (e.g. "Sedán negro"). */
+  vehicleLabel?: string;
+  /** Optional vehicle body type inferred by vision AI (e.g. "suv", "sedan"). */
+  vehicleType?: 'sedan' | 'hatchback' | 'suv' | 'pickup' | 'coupe' | 'other';
   /** Optional car bounding box for visual AR tracking reticle overlay. */
   carBox?: NormalizedBox;
   /** Optional CV-estimated 3/4 yaw angle in degrees. */
@@ -74,14 +80,14 @@ export async function loadDetector(): Promise<ObjectDetector> {
         // Prefer WebGL/GPU delegate for lower mobile inference latency.
         detector = await ObjectDetector.createFromOptions(vision, {
           baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
-          scoreThreshold: 0.35,
+          scoreThreshold: 0.28,
           runningMode: 'VIDEO',
         });
       } catch {
         // Gracefully fall back to CPU WASM on browsers/GPUs without GPU delegate support.
         detector = await ObjectDetector.createFromOptions(vision, {
           baseOptions: { modelAssetPath: MODEL_URL },
-          scoreThreshold: 0.35,
+          scoreThreshold: 0.28,
           runningMode: 'VIDEO',
         });
       }
@@ -112,7 +118,7 @@ function extractRefinedImageData(
   height: number,
 ): { imageData: ImageData; scale: number } | null {
   if (typeof document === 'undefined' || width <= 0 || height <= 0) return null;
-  const maxW = 360;
+  const maxW = 420;
   const scale = width > maxW ? maxW / width : 1;
   const rw = Math.max(48, Math.round(width * scale));
   const rh = Math.max(32, Math.round(height * scale));
@@ -222,7 +228,7 @@ export function detectWheel(detector: ObjectDetector, video: HTMLVideoElement): 
   if (width === 0 || height === 0) return null;
 
   const result = detector.detectForVideo(video, nextTimestampMs());
-  const car = pickBestCar(result.detections);
+  const car = pickBestCar(result.detections, width, height);
   if (!car) return null;
 
   return buildAnchorFromDetection(car, width, height, video);
@@ -290,9 +296,15 @@ function detectWheelsOfflineFallback(
  * is unreachable (offline / blocked network).
  */
 export async function detectWheelInImage(img: HTMLImageElement): Promise<WheelAnchor | null> {
-  const width = img.naturalWidth;
-  const height = img.naturalHeight;
-  if (width === 0 || height === 0) return null;
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (natW === 0 || natH === 0) return null;
+
+  // Downscale huge phone photos before inference for speed & memory safety (EfficientDet runs at 320px).
+  const maxDetectW = 960;
+  const detectScale = natW > maxDetectW ? maxDetectW / natW : 1;
+  const width = Math.max(64, Math.round(natW * detectScale));
+  const height = Math.max(48, Math.round(natH * detectScale));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -304,7 +316,7 @@ export async function detectWheelInImage(img: HTMLImageElement): Promise<WheelAn
   try {
     const detector = await loadDetector();
     const result = detector.detectForVideo(canvas, nextTimestampMs());
-    const car = pickBestCar(result.detections);
+    const car = pickBestCar(result.detections, width, height);
     if (car) return buildAnchorFromDetection(car, width, height, canvas);
   } catch {
     // Fall through to pure local CV detector when offline or CDN fails.
@@ -315,13 +327,30 @@ export async function detectWheelInImage(img: HTMLImageElement): Promise<WheelAn
 
 const VEHICLE_CLASSES = new Set(['car', 'truck', 'bus']);
 
-function pickBestCar(detections: Detection[]): Detection | null {
+function pickBestCar(detections: Detection[], frameW = 1, frameH = 1): Detection | null {
   let best: Detection | null = null;
+  let bestRank = -1;
+  const invArea = 1 / Math.max(1, frameW * frameH);
+
   for (const d of detections) {
     const isVehicle = d.categories?.some((c) => VEHICLE_CLASSES.has(c.categoryName));
     if (!isVehicle) continue;
     const score = bestCarScore(d);
-    if (!best || score > bestCarScore(best)) best = d;
+    const bbox = d.boundingBox;
+    let rank = score;
+    if (bbox && frameW > 1 && frameH > 1) {
+      const areaNorm = (bbox.width * bbox.height) * invArea;
+      const cxNorm = (bbox.originX + bbox.width * 0.5) / frameW;
+      const cyNorm = (bbox.originY + bbox.height * 0.5) / frameH;
+      const centerDist = Math.hypot(cxNorm - 0.5, cyNorm - 0.55);
+      const centerBoost = Math.max(0.65, 1.15 - centerDist * 0.7);
+      // Prefer the prominent centered car in front of the camera over tiny distant background cars.
+      rank = score * Math.sqrt(Math.max(0.02, areaNorm)) * centerBoost;
+    }
+    if (!best || rank > bestRank) {
+      best = d;
+      bestRank = rank;
+    }
   }
   return best;
 }

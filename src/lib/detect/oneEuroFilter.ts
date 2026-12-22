@@ -57,9 +57,20 @@ export class WheelPoseSmoother {
   private y = new OneEuroFilter(1.1, 0.45);
   private scale = new OneEuroFilter(0.9, 0.35);
   private spacing = new OneEuroFilter(0.8, 0.25);
+  private roll = new OneEuroFilter(0.75, 0.2);
+  private rearScale = new OneEuroFilter(0.7, 0.18);
+  private yaw = new OneEuroFilter(0.65, 0.2);
 
   update(
-    raw: { x: number; y: number; scale: number; wheelSpacing: number },
+    raw: {
+      x: number;
+      y: number;
+      scale: number;
+      wheelSpacing: number;
+      roll?: number;
+      rearScale?: number;
+      yaw?: number;
+    },
     timestampSec: number,
   ) {
     return {
@@ -67,6 +78,11 @@ export class WheelPoseSmoother {
       y: this.y.filter(raw.y, timestampSec),
       scale: this.scale.filter(raw.scale, timestampSec),
       wheelSpacing: this.spacing.filter(raw.wheelSpacing, timestampSec),
+      ...(raw.roll !== undefined ? { roll: this.roll.filter(raw.roll, timestampSec) } : {}),
+      ...(raw.rearScale !== undefined
+        ? { rearScale: this.rearScale.filter(raw.rearScale, timestampSec) }
+        : {}),
+      ...(raw.yaw !== undefined ? { yaw: this.yaw.filter(raw.yaw, timestampSec) } : {}),
     };
   }
 
@@ -75,5 +91,8 @@ export class WheelPoseSmoother {
     this.y.reset();
     this.scale.reset();
     this.spacing.reset();
+    this.roll.reset();
+    this.rearScale.reset();
+    this.yaw.reset();
   }
 }

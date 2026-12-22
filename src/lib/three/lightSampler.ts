@@ -3,6 +3,9 @@
  * and scene contrast directly from the active video frame or car image so 3D
  * rim lighting physically adapts to daylight, sunset, side-lit, or garage scenes.
  */
+export type SceneColorTemp = 'warm' | 'neutral' | 'cool';
+export type SceneMood = 'sol' | 'nublado' | 'atardecer' | 'garaje';
+
 export type SceneLightEstimate = {
   /** Normalized luminance multiplier roughly in [0.65, 1.55]. */
   intensity: number;
@@ -20,6 +23,12 @@ export type SceneLightEstimate = {
   keyLightPos: readonly [number, number, number];
   /** Relative contrast score roughly in [0.7, 1.4]. */
   contrast: number;
+  /** Color temperature bias (-1 = cool blue, 0 = neutral, +1 = warm amber). */
+  warmth: number;
+  /** Coarse color temperature bucket used for adaptive metallic specular tints. */
+  colorTemp: SceneColorTemp;
+  /** Detected lighting environment mood for UI hint & reflection tuning. */
+  sceneMood: SceneMood;
 };
 
 export const DEFAULT_LIGHT_ESTIMATE: SceneLightEstimate = {
@@ -31,6 +40,9 @@ export const DEFAULT_LIGHT_ESTIMATE: SceneLightEstimate = {
   envIntensity: 1.0,
   keyLightPos: [4.2, 5.4, 4.8],
   contrast: 1.0,
+  warmth: 0,
+  colorTemp: 'neutral',
+  sceneMood: 'nublado',
 };
 
 function toHex(n: number): string {
@@ -168,6 +180,17 @@ export function estimateLightFromSource(
     const intensity = Math.max(0.65, Math.min(1.55, 0.7 + luma * 0.95));
     const envIntensity = Math.max(0.62, Math.min(1.48, 0.68 + luma * 0.88));
 
+    // Normalized red-vs-blue temperature bias for realistic metallic reflection warmth
+    const rbDenom = Math.max(30, rAvg + bAvg);
+    const warmth = Math.max(-1, Math.min(1, Number((((rAvg - bAvg) / rbDenom) * 3.1).toFixed(2))));
+    const colorTemp: SceneColorTemp =
+      warmth > 0.18 ? 'warm' : warmth < -0.16 ? 'cool' : 'neutral';
+
+    let sceneMood: SceneMood = 'nublado';
+    if (luma < 0.34) sceneMood = 'garaje';
+    else if (warmth > 0.24 && luma < 0.68) sceneMood = 'atardecer';
+    else if (contrast >= 1.06 && luma >= 0.48) sceneMood = 'sol';
+
     return {
       intensity,
       tintHex: rgbToHex(tr, tg, tb),
@@ -177,6 +200,9 @@ export function estimateLightFromSource(
       envIntensity,
       keyLightPos: [keyX, keyY, 4.8],
       contrast,
+      warmth,
+      colorTemp,
+      sceneMood,
     };
   } catch {
     return DEFAULT_LIGHT_ESTIMATE;

@@ -59,21 +59,21 @@ export function FavoritesDrawer({
         role="dialog"
         aria-label="Combinaciones guardadas"
         aria-hidden={!open}
-        className={`absolute inset-x-0 bottom-0 z-40 mx-auto flex max-h-[82dvh] w-full max-w-md flex-col rounded-t-2xl border-t border-white/10 bg-bg-surface shadow-2xl transition-transform duration-300 ease-out ${
+        className={`absolute inset-x-0 bottom-0 z-40 mx-auto flex max-h-[82dvh] w-full max-w-md flex-col rounded-t-3xl border-t border-white/10 bg-zinc-950/95 shadow-2xl backdrop-blur-2xl transition-transform duration-300 ease-out ${
           open ? 'translate-y-0' : 'translate-y-full'
         }`}
       >
         <div className="shrink-0 border-b border-white/10 px-5 py-3">
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" aria-hidden="true" />
+          <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/25" aria-hidden="true" />
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-text-primary">Combinaciones guardadas</h2>
-              <p className="text-xs text-text-muted">Compara tus looks, copia el enlace o cotiza.</p>
+              <h2 className="text-sm font-semibold text-white">Combinaciones guardadas</h2>
+              <p className="text-xs text-zinc-400">Compara tus looks, copia el enlace o cotiza.</p>
             </div>
             <button
               type="button"
               onClick={onSaveCurrent}
-              className="min-h-[38px] shrink-0 whitespace-nowrap rounded-lg bg-accent-solid px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-solid-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              className="min-h-[38px] shrink-0 whitespace-nowrap rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               Guardar actual
             </button>
@@ -82,14 +82,14 @@ export function FavoritesDrawer({
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {looks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 px-4 py-8 text-center">
-              <p className="text-sm font-medium text-text-primary">Aún no guardaste ninguna combinación</p>
-              <p className="mt-1 text-xs text-text-muted">
+            <div className="rounded-2xl border border-dashed border-white/15 px-4 py-8 text-center">
+              <p className="text-sm font-medium text-white">Aún no guardaste ninguna combinación</p>
+              <p className="mt-1 text-xs text-zinc-400">
                 Prueba un modelo, color y medida, y toca “Guardar actual”.
               </p>
             </div>
           ) : (
-            <ul className="space-y-2.5">
+            <ul className="space-y-2">
               {looks.map((look) => {
                 const rim = getRim(look.modelId);
                 const finish = FINISH_OPTIONS.find((f) => f.key === look.finish) ?? FINISH_OPTIONS[0]!;
@@ -106,7 +106,7 @@ export function FavoritesDrawer({
                 return (
                   <li
                     key={look.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-bg-primary/70 p-3"
+                    className="flex items-center justify-between gap-2 rounded-2xl bg-white/5 p-3"
                   >
                     <button
                       type="button"
@@ -114,16 +114,16 @@ export function FavoritesDrawer({
                         onApply(look);
                         onClose();
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                     >
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-text-primary">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
                         <RimIcon style={rim.style} size={24} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-text-primary">
+                        <p className="truncate text-sm font-semibold text-white">
                           {rim.label} · {look.rimSize}&quot;
                         </p>
-                        <p className="flex items-center gap-1.5 truncate text-xs text-text-muted">
+                        <p className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
                           <span
                             aria-hidden="true"
                             className={`inline-block size-2.5 rounded-full ring-1 ring-white/25 ${finish.swatchClass}`}
@@ -144,7 +144,7 @@ export function FavoritesDrawer({
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label={`Cotizar ${rim.label} por WhatsApp`}
-                        className="inline-flex size-10 items-center justify-center rounded-lg bg-emerald-600/20 text-emerald-400 transition-colors hover:bg-emerald-600/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                        className="inline-flex size-10 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400 transition-colors hover:bg-emerald-500/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                       >
                         <svg
                           width="16"
@@ -164,7 +164,7 @@ export function FavoritesDrawer({
                         type="button"
                         onClick={() => onDelete(look.id)}
                         aria-label={`Eliminar ${rim.label}`}
-                        className="inline-flex size-10 items-center justify-center rounded-lg bg-white/5 text-text-muted transition-colors hover:bg-white/10 hover:text-accent-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                        className="inline-flex size-10 items-center justify-center rounded-full bg-white/5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                       >
                         <svg
                           width="15"
@@ -190,13 +190,13 @@ export function FavoritesDrawer({
           )}
         </div>
 
-        <div className="pb-safe shrink-0 border-t border-white/10 bg-bg-surface px-5 pt-3">
+        <div className="pb-safe shrink-0 border-t border-white/10 bg-zinc-950/95 px-5 pt-3">
           <div className="flex flex-wrap gap-2">
             <a
               href={currentQuoteUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               Cotizar actual
             </a>
@@ -204,7 +204,7 @@ export function FavoritesDrawer({
               <button
                 type="button"
                 onClick={onCopyShareUrl}
-                className="min-h-[44px] rounded-lg border border-white/20 bg-white/5 px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="min-h-[46px] rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 Copiar enlace
               </button>
@@ -212,7 +212,7 @@ export function FavoritesDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-lg border border-white/20 bg-bg-primary px-4 py-2 text-sm font-medium text-text-primary hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              className="min-h-[46px] rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               Cerrar
             </button>

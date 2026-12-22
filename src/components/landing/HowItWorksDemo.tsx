@@ -45,9 +45,9 @@ const STEPS: DemoStep[] = [
   {
     id: 'finish',
     number: '03',
-    title: 'Compara 14 acabados metálicos',
+    title: 'Compara 16 acabados metálicos',
     description:
-      'Revisa las 8 vistas de estudio aquí y alterna los 14 acabados PBR en vivo dentro del probador AR.',
+      'Revisa las 8 vistas de estudio aquí y alterna los 16 acabados PBR en vivo dentro del probador AR.',
   },
   {
     id: 'compare',

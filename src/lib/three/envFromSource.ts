@@ -42,7 +42,16 @@ export function buildEquirectEnvCanvas(light: SceneLightEstimate): HTMLCanvasEle
 
   // 4. Primary directional overhead softbox shifted toward detected key light
   const keyShift = Math.max(-0.26, Math.min(0.26, light.keyLightPos[0] / 22));
-  const softboxAlpha = Math.max(0.5, Math.min(0.95, 0.56 * light.contrast + 0.12));
+  const moodBoost =
+    light.sceneMood === 'sol' ? 0.14 : light.sceneMood === 'garaje' ? -0.08 : light.sceneMood === 'atardecer' ? 0.06 : 0;
+  const softboxAlpha = Math.max(0.42, Math.min(0.96, 0.56 * light.contrast + 0.12 + moodBoost));
+
+  const mainRgb =
+    light.colorTemp === 'warm'
+      ? '255,244,224'
+      : light.colorTemp === 'cool'
+        ? '226,240,255'
+        : '248,250,255';
 
   const mainStrip = ctx.createRadialGradient(
     w * (0.5 + keyShift),
@@ -50,49 +59,52 @@ export function buildEquirectEnvCanvas(light: SceneLightEstimate): HTMLCanvasEle
     8,
     w * (0.5 + keyShift),
     h * 0.21,
-    w * 0.28,
+    w * (light.sceneMood === 'sol' ? 0.22 : 0.3),
   );
-  mainStrip.addColorStop(0, `rgba(255,255,255,${softboxAlpha.toFixed(2)})`);
-  mainStrip.addColorStop(0.42, `rgba(246,249,255,${(softboxAlpha * 0.56).toFixed(2)})`);
-  mainStrip.addColorStop(1, 'rgba(255,255,255,0)');
+  mainStrip.addColorStop(0, `rgba(${mainRgb},${softboxAlpha.toFixed(2)})`);
+  mainStrip.addColorStop(0.42, `rgba(${mainRgb},${(softboxAlpha * 0.56).toFixed(2)})`);
+  mainStrip.addColorStop(1, `rgba(${mainRgb},0)`);
   ctx.fillStyle = mainStrip;
   ctx.fillRect(0, 0, w, h * 0.5);
 
-  // 5. Twin razor-sharp showroom LED strips (characteristic sparkle on forged rims)
+  // 5. Twin razor-sharp showroom LED strips (brighter in garage/showroom, softer in overcast)
   const stripY1 = h * 0.12;
   const stripY2 = h * 0.24;
+  const ledFactor = light.sceneMood === 'garaje' ? 0.94 : light.sceneMood === 'nublado' ? 0.58 : 0.84;
   ctx.save();
-  ctx.fillStyle = `rgba(255,253,248,${Math.min(0.96, softboxAlpha * 0.85).toFixed(2)})`;
-  ctx.fillRect(w * (0.12 + keyShift * 0.35), stripY1, w * 0.76, 5);
-  ctx.fillStyle = `rgba(235,244,255,${Math.min(0.88, softboxAlpha * 0.68).toFixed(2)})`;
+  ctx.fillStyle = `rgba(${mainRgb},${Math.min(0.96, softboxAlpha * ledFactor).toFixed(2)})`;
+  ctx.fillRect(w * (0.12 + keyShift * 0.35), stripY1, w * 0.76, light.sceneMood === 'sol' ? 6 : 4);
+  ctx.fillStyle = `rgba(${light.colorTemp === 'warm' ? '255,232,196' : '228,241,255'},${Math.min(0.88, softboxAlpha * ledFactor * 0.78).toFixed(2)})`;
   ctx.fillRect(w * (0.18 + keyShift * 0.28), stripY2, w * 0.64, 4);
   ctx.restore();
 
   // 6. Vertical studio pillar specular highlights for radial spoke bevels
   for (const px of [0.18, 0.82]) {
     const pillar = ctx.createLinearGradient(w * (px - 0.03), 0, w * (px + 0.03), 0);
-    pillar.addColorStop(0, 'rgba(255,255,255,0)');
-    pillar.addColorStop(0.5, 'rgba(255,255,255,0.28)');
-    pillar.addColorStop(1, 'rgba(255,255,255,0)');
+    pillar.addColorStop(0, `rgba(${mainRgb},0)`);
+    pillar.addColorStop(0.5, `rgba(${mainRgb},${light.sceneMood === 'sol' ? '0.34' : '0.24'})`);
+    pillar.addColorStop(1, `rgba(${mainRgb},0)`);
     ctx.fillStyle = pillar;
     ctx.fillRect(w * (px - 0.03), h * 0.16, w * 0.06, h * 0.34);
   }
 
-  // 7. Key warm-white sun/spotlight core lobe + cool opposite fill bounce
+  // 7. Key lobe tinted by real scene warmth + cool opposite fill bounce
+  const keyWarm = light.warmth >= 0 ? '255,244,218' : '232,243,255';
   const keyCore = ctx.createRadialGradient(
     w * (0.5 + keyShift * 1.15),
-    h * 0.33,
+    h * (light.sceneMood === 'atardecer' ? 0.39 : 0.32),
     4,
     w * (0.5 + keyShift * 1.15),
-    h * 0.33,
-    w * 0.14,
+    h * (light.sceneMood === 'atardecer' ? 0.39 : 0.32),
+    w * (light.sceneMood === 'sol' ? 0.12 : 0.16),
   );
-  keyCore.addColorStop(0, 'rgba(255,250,238,0.82)');
-  keyCore.addColorStop(0.45, 'rgba(255,245,228,0.28)');
-  keyCore.addColorStop(1, 'rgba(255,245,228,0)');
+  keyCore.addColorStop(0, `rgba(${keyWarm},${light.sceneMood === 'sol' ? '0.92' : '0.78'})`);
+  keyCore.addColorStop(0.45, `rgba(${keyWarm},0.28)`);
+  keyCore.addColorStop(1, `rgba(${keyWarm},0)`);
   ctx.fillStyle = keyCore;
-  ctx.fillRect(0, h * 0.14, w, h * 0.38);
+  ctx.fillRect(0, h * 0.12, w, h * 0.42);
 
+  const oppTint = light.colorTemp === 'warm' ? '186,214,255' : light.colorTemp === 'cool' ? '220,234,255' : '196,220,255';
   const coolSide = ctx.createRadialGradient(
     w * (0.5 - keyShift * 1.1),
     h * 0.34,
@@ -101,14 +113,15 @@ export function buildEquirectEnvCanvas(light: SceneLightEstimate): HTMLCanvasEle
     h * 0.34,
     w * 0.22,
   );
-  coolSide.addColorStop(0, 'rgba(196,220,255,0.52)');
-  coolSide.addColorStop(1, 'rgba(196,220,255,0)');
+  coolSide.addColorStop(0, `rgba(${oppTint},0.5)`);
+  coolSide.addColorStop(1, `rgba(${oppTint},0)`);
   ctx.fillStyle = coolSide;
   ctx.fillRect(0, 0, w, h * 0.56);
 
-  // 8. Subtle lower floor bounce strip under wheel barrel
+  // 8. Subtle lower floor bounce strip tinted by ground warmth
+  const floorTint = light.colorTemp === 'warm' ? '185,170,152' : '160,175,195';
   const floorBounce = ctx.createLinearGradient(0, h * 0.56, 0, h * 0.78);
-  floorBounce.addColorStop(0, 'rgba(160,175,195,0.14)');
+  floorBounce.addColorStop(0, `rgba(${floorTint},0.16)`);
   floorBounce.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = floorBounce;
   ctx.fillRect(w * 0.15, h * 0.56, w * 0.7, h * 0.22);

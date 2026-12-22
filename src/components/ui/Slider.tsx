@@ -27,7 +27,7 @@ export function Slider({ label, value, min, max, step, onChange, inputRef }: Pro
         step={step}
         onChange={(e) => onChange(Number(e.target.value))}
         aria-label={label}
-        className="h-7 w-full cursor-pointer accent-accent-primary"
+        className="h-7 w-full cursor-pointer accent-white"
       />
     </label>
   );

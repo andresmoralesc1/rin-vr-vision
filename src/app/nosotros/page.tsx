@@ -19,7 +19,7 @@ const VALUES = [
   {
     title: 'Honestidad visual',
     body:
-      '14 materiales PBR metálicos y satinados (cromo, negro mate, plata, grafito, bronce, oro, titanio satinado, cobre, esmeralda, blanco brillante, oro rosa, carbono, rojo candy y azul cobalto) con iluminación adaptada a tu escena.',
+      '16 materiales PBR metálicos, satinados y diamantados (cromo, negro mate, plata, grafito, bronce, oro, titanio satinado, cobre, esmeralda, blanco brillante, oro rosa, carbono, rojo candy, azul cobalto, cara diamantada y bronce diamantado) con iluminación adaptada a tu escena.',
     icon: (
       <>
         <circle cx="12" cy="12" r="10" />
@@ -42,7 +42,7 @@ const VALUES = [
 
 const STATS = [
   { label: 'Modelos 3D', value: '10' },
-  { label: 'Acabados PBR', value: '14' },
+  { label: 'Acabados PBR', value: '16' },
   { label: 'Colores de mordaza', value: '5' },
 ];
 

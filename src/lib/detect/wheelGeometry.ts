@@ -84,3 +84,35 @@ export function estimateDualWheelPose(
     rollDeg: normalizedRoll === 0 ? 0 : normalizedRoll,
   };
 }
+
+/** Matches RimViewer camera (`z = 3.6`, `fov = 44°`) and LatheGeometry outer tire diameter (`1.966 * 0.85`). */
+const CAMERA_VP_HEIGHT = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
+const BASE_TIRE_WORLD_DIAMETER = 1.966 * 0.85;
+
+export const RIM_SIZE_SCALE_MAP: Record<17 | 18 | 19 | 20, number> = {
+  17: 0.91,
+  18: 0.96,
+  19: 1.0,
+  20: 1.06,
+};
+
+/**
+ * Computes exact calibration `scale` so a rendered 3D wheel matches a detected
+ * normalized wheel radius (`radiusNorm` relative to viewport width), accounting
+ * for viewport aspect ratio and the selected rim diameter preset (17"–20").
+ */
+export function computeScaleFromRadiusNorm(
+  radiusNorm: number,
+  viewWidth: number,
+  viewHeight: number,
+  rimSize: 17 | 18 | 19 | 20 = 19,
+  extraMultiplier = 1,
+): number {
+  const safeW = Math.max(1, viewWidth);
+  const safeH = Math.max(1, viewHeight);
+  const vpWidth = CAMERA_VP_HEIGHT * (safeW / safeH);
+  const sizeMult = RIM_SIZE_SCALE_MAP[rimSize] ?? 1.0;
+  const raw = ((radiusNorm * 2 * vpWidth) / (BASE_TIRE_WORLD_DIAMETER * sizeMult)) * extraMultiplier;
+  return clamp(raw, 0.2, 2.0);
+}
+

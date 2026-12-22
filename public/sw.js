@@ -1,5 +1,5 @@
-const CACHE_NAME = 'rin-vr-vision-v1';
-const RUNTIME_CACHE = 'rin-vr-runtime-v1';
+const CACHE_NAME = 'rin-vr-vision-v2';
+const RUNTIME_CACHE = 'rin-vr-runtime-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -82,9 +82,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets, images, models: stale-while-revalidate.
+  // Next.js JS/CSS chunks: network first with cached fallback so SSR HTML and client bundles stay in sync.
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request)),
+    );
+    return;
+  }
+
+  // Images, icons, fonts, models: stale-while-revalidate.
   if (
-    url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/models/') ||
     url.pathname.endsWith('.png') ||
     url.pathname.endsWith('.jpg') ||

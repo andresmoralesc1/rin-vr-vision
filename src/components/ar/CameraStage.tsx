@@ -23,6 +23,7 @@ import {
 import { BackButton } from '@/components/ar/BackButton';
 import { CalibrationDrawer } from '@/components/ar/CalibrationDrawer';
 import { FavoritesDrawer } from '@/components/ar/FavoritesDrawer';
+import { FramingGuide } from '@/components/ar/FramingGuide';
 import { GestureCanvas } from '@/components/ar/GestureCanvas';
 import { GestureHints } from '@/components/ar/GestureHints';
 import { RimCarousel } from '@/components/ar/RimCarousel';
@@ -33,13 +34,25 @@ import { TwoTapAligner, type TwoTapResult } from '@/components/ar/TwoTapAligner'
 import { Logo } from '@/components/ui/Logo';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { DEMO_CARS, getDemoCar, type DemoCarId } from '@/lib/rims/demoCars';
+import { buildComparisonCardCanvas } from '@/lib/capture/compareCard';
 import {
   isReelRecordingSupported,
   recordComparisonReel,
   type ReelRecorderHandle,
 } from '@/lib/capture/reelRecorder';
+import {
+  projectCalibrationWheelsToViewport,
+  renderFenderOcclusionOverlay,
+} from '@/lib/detect/fenderOcclusion';
+import { evaluateFrameQuality, sampleVideoLuminance } from '@/lib/detect/frameQuality';
 import { mapAnchorToViewport, type WheelAnchor } from '@/lib/detect/wheelDetector';
+import { detectWheelWithAi } from '@/lib/detect/aiWheelDetect';
+import { computeScaleFromRadiusNorm } from '@/lib/detect/wheelGeometry';
 import { WheelPoseSmoother } from '@/lib/detect/oneEuroFilter';
+import {
+  getVehicleRecommendation,
+  type VehicleRecommendation,
+} from '@/lib/rims/vehicleRecommend';
 
 const STUDIO_ENTRY_BG = getDemoCar('coupe').image;
 
@@ -106,10 +119,16 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
   const [webglLost, setWebglLost] = useState(false);
   const [recordingReel, setRecordingReel] = useState(false);
   const [reelSupported, setReelSupported] = useState(false);
+  const [frozenFrame, setFrozenFrame] = useState(false);
+  const [qualityHint, setQualityHint] = useState<string | null>(null);
+  const [detectedVehicleLabel, setDetectedVehicleLabel] = useState<string | null>(null);
+  const [vehicleRec, setVehicleRec] = useState<VehicleRecommendation | null>(null);
+  const [occlusionReady, setOcclusionReady] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const occlusionCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reticleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,6 +136,17 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
   const reelRecorderRef = useRef<ReelRecorderHandle | null>(null);
   const smootherRef = useRef<WheelPoseSmoother>(new WheelPoseSmoother());
   const trackingPrevRef = useRef<{ x: number; wheelSpacing: number } | null>(null);
+  const lockConfirmRef = useRef<{ x: number; y: number; at: number; count: number } | null>(null);
+  const skipAutoDetectPhotoRef = useRef(false);
+  const tiltDegRef = useRef(0);
+  const rimSizeRef = useRef(calibration.rimSize);
+  const modelIdRef = useRef(calibration.modelId);
+  useEffect(() => {
+    rimSizeRef.current = calibration.rimSize;
+  }, [calibration.rimSize]);
+  useEffect(() => {
+    modelIdRef.current = calibration.modelId;
+  }, [calibration.modelId]);
 
   const activeDemoCar = useMemo(() => getDemoCar(demoCarId), [demoCarId]);
 
@@ -167,9 +197,15 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         redo();
         return;
       }
-      if (key === 'escape' && activePanel !== 'none') {
-        setActivePanel('none');
-      } else if (key === 'h') {
+      if (key === 'escape') {
+        if (alignMode) setAlignMode(false);
+        else if (favoritesOpen) setFavoritesOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (activePanel !== 'none') setActivePanel('none');
+        return;
+      }
+      if (!carLocked || settingsOpen || favoritesOpen || alignMode) return;
+      if (key === 'h') {
         setActivePanel((p) => (p === 'none' ? 'rims' : 'none'));
       } else if (key === 'r') {
         dispatch({ type: 'spin', value: !calibration.spin });
@@ -195,7 +231,20 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [mode, activePanel, dispatch, undo, redo, calibration.spin, calibration.x, calibration.y]);
+  }, [
+    mode,
+    carLocked,
+    settingsOpen,
+    favoritesOpen,
+    alignMode,
+    activePanel,
+    dispatch,
+    undo,
+    redo,
+    calibration.spin,
+    calibration.x,
+    calibration.y,
+  ]);
 
   // Clean up local blob GLB object URL on change/unmount.
   useEffect(() => {
@@ -208,9 +257,12 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
   useEffect(() => {
     if (status === 'granted') {
+      setFrozenFrame(false);
       setCarLocked(false);
       setTracking(false);
       setActivePanel('none');
+      setDetectedVehicleLabel(null);
+      setVehicleRec(null);
       setMode('camera');
     }
   }, [status]);
@@ -259,6 +311,86 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     };
   }, [mode, photoUrl, studioPreset, demoCarId, sampleSceneLight]);
 
+  // Subtle camera lighting & tilt hint while searching for a vehicle
+  useEffect(() => {
+    if (mode !== 'camera' || carLocked) {
+      setQualityHint(null);
+      return;
+    }
+    const onOrientation = (e: DeviceOrientationEvent) => {
+      const beta = typeof e.beta === 'number' ? e.beta : 90;
+      // Portrait upright ~90°, landscape ~0°; measure deviation from nearest level axis.
+      const portraitTilt = Math.abs(Math.abs(beta) - 90);
+      const gamma = typeof e.gamma === 'number' ? Math.abs(e.gamma) : 0;
+      tiltDegRef.current = Math.min(portraitTilt, gamma);
+    };
+    window.addEventListener('deviceorientation', onOrientation, { passive: true });
+    const check = () => {
+      const luma = sampleVideoLuminance(videoRef.current);
+      if (luma === null) return;
+      const result = evaluateFrameQuality(luma, tiltDegRef.current);
+      setQualityHint(result.hint);
+    };
+    const timer = setInterval(check, 950);
+    return () => {
+      window.removeEventListener('deviceorientation', onOrientation);
+      clearInterval(timer);
+    };
+  }, [mode, carLocked]);
+
+  // Real painted fender-arch pixel occlusion over 3D wheels for static photos, frozen frames, and studio demo
+  useEffect(() => {
+    const canOcclude =
+      (mode === 'photo' || mode === 'demo') &&
+      carLocked &&
+      !peekOriginal &&
+      calibration.maskOpacity > 0.02;
+    const overlay = occlusionCanvasRef.current;
+    if (!canOcclude || !overlay) {
+      if (overlay) {
+        const ctx = overlay.getContext('2d');
+        ctx?.clearRect(0, 0, overlay.width, overlay.height);
+      }
+      setOcclusionReady(false);
+      return;
+    }
+
+    const paint = () => {
+      const img = bgImgRef.current;
+      if (!img || !img.complete || img.naturalWidth <= 0) return;
+      const viewW = img.clientWidth || window.innerWidth;
+      const viewH = img.clientHeight || window.innerHeight;
+      const wheels = projectCalibrationWheelsToViewport(calibration, viewW, viewH);
+      const ok = renderFenderOcclusionOverlay(overlay, img, wheels, {
+        viewWidth: viewW,
+        viewHeight: viewH,
+        contain: mode === 'photo' ? photoContain : demoContain,
+        opacity: Math.min(1, calibration.maskOpacity * 0.92),
+        canvasFilter: mode === 'demo' ? STUDIO_PRESETS[studioPreset].canvasFilter : 'none',
+        fenderCut: calibration.fenderCut,
+      });
+      setOcclusionReady(ok);
+    };
+
+    const timer = setTimeout(paint, 90);
+    const onResize = () => paint();
+    window.addEventListener('resize', onResize);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [
+    mode,
+    carLocked,
+    peekOriginal,
+    photoUrl,
+    demoCarId,
+    photoContain,
+    demoContain,
+    studioPreset,
+    calibration,
+  ]);
+
   // Auto-detect car on camera start (while !carLocked) AND continuous tracking when "Seguir" is enabled.
   useEffect(() => {
     const shouldScan = mode === 'camera' && (!carLocked || tracking);
@@ -305,10 +437,12 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                 );
                 const rawX = anchor.x * 2 - 1;
                 const rawY = anchor.y * 2 - 1;
-                const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-                const vpWidth =
-                  vpHeight * (Math.max(1, video.clientWidth) / Math.max(1, video.clientHeight));
-                const rawScale = Math.max(0.2, Math.min(2, (anchor.radius * 2 * vpWidth) / 1.67));
+                const rawScale = computeScaleFromRadiusNorm(
+                  anchor.radius,
+                  video.clientWidth,
+                  video.clientHeight,
+                  rimSizeRef.current,
+                );
                 const rawSpacing =
                   anchor.wheelSpacing !== undefined
                     ? Math.max(0.18, Math.min(0.9, anchor.wheelSpacing))
@@ -316,12 +450,42 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
                 const prev = trackingPrevRef.current;
                 // Reject wild single-frame jumps from background passing cars.
-                if (!(prev && Math.abs(rawX - prev.x) > 0.75 && anchor.confidence < 0.65)) {
+                if (!(prev && Math.abs(rawX - prev.x) > 0.55 && anchor.confidence < 0.65)) {
                   const smoothed = smootherRef.current.update(
-                    { x: rawX, y: rawY, scale: rawScale, wheelSpacing: rawSpacing },
+                    {
+                      x: rawX,
+                      y: rawY,
+                      scale: rawScale,
+                      wheelSpacing: rawSpacing,
+                      ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
+                      ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
+                      ...(anchor.yawDeg !== undefined ? { yaw: anchor.yawDeg } : {}),
+                    },
                     now / 1000,
                   );
                   trackingPrevRef.current = { x: smoothed.x, wheelSpacing: smoothed.wheelSpacing };
+
+                  if (!carLocked) {
+                    const lastConfirm = lockConfirmRef.current;
+                    const consistent =
+                      lastConfirm &&
+                      now - lastConfirm.at < 1400 &&
+                      Math.abs(smoothed.x - lastConfirm.x) < 0.22 &&
+                      Math.abs(smoothed.y - lastConfirm.y) < 0.18;
+                    const count = consistent ? lastConfirm.count + 1 : 1;
+                    lockConfirmRef.current = { x: smoothed.x, y: smoothed.y, at: now, count };
+
+                    // Require 2 consistent frames unless confidence is very high to prevent false first locks.
+                    if (anchor.confidence < 0.78 && count < 2) {
+                      const nextVideo = videoRef.current as VideoWithRvfc | null;
+                      if (nextVideo?.requestVideoFrameCallback) {
+                        rvfcId = nextVideo.requestVideoFrameCallback(processFrame);
+                      } else {
+                        rafId = requestAnimationFrame(processFrame);
+                      }
+                      return;
+                    }
+                  }
 
                   dispatch({
                     type: 'autoCalibrate',
@@ -331,14 +495,15 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                     confidence: anchor.confidence,
                     wheelSpacing: smoothed.wheelSpacing,
                     dualMode: true,
-                    ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
-                    ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
-                    ...(anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
-                      ? { yaw: anchor.yawDeg }
+                    ...(smoothed.roll !== undefined ? { roll: smoothed.roll } : {}),
+                    ...(smoothed.rearScale !== undefined ? { rearScale: smoothed.rearScale } : {}),
+                    ...(smoothed.yaw !== undefined && Math.abs(smoothed.yaw) > 14
+                      ? { yaw: smoothed.yaw }
                       : {}),
                   });
 
                   if (!carLocked) {
+                    lockConfirmRef.current = null;
                     setCarLocked(true);
                     flashAnchor(anchor);
                     showToast('Auto detectado');
@@ -367,9 +532,13 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           rafId = requestAnimationFrame(processFrame);
         }
       } catch {
-        if (!cancelled && tracking) {
-          setTracking(false);
-          showToast('No se pudo activar seguimiento continuo');
+        if (!cancelled) {
+          if (tracking) {
+            setTracking(false);
+            showToast('No se pudo activar seguimiento continuo');
+          } else if (!carLocked) {
+            showToast('Detección auto no disponible · Usa "2 toques"');
+          }
         }
       }
     })();
@@ -438,8 +607,19 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     const url = URL.createObjectURL(file);
     stop();
+    skipAutoDetectPhotoRef.current = false;
+    smootherRef.current.reset();
+    trackingPrevRef.current = null;
+    lockConfirmRef.current = null;
+    setFrozenFrame(false);
+    setPhotoContain(true);
     setTracking(false);
     setCarLocked(false);
+    setDetectedAnchor(null);
+    setDetectedVehicleLabel(null);
+    setVehicleRec(null);
+    setSplitActive(false);
+    setAlignMode(false);
     setActivePanel('none');
     setPhotoUrl(url);
     setMode('photo');
@@ -448,6 +628,53 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       partial: { x: 0, y: 0.14, scale: 0.42, pitch: 0, yaw: 0, roll: 0, dualMode: true, wheelSpacing: 0.52 },
     });
     e.target.value = '';
+  };
+
+  const handleFreezeFrame = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0) {
+      showToast('Esperando señal de cámara…');
+      return;
+    }
+    const snap = document.createElement('canvas');
+    snap.width = video.videoWidth;
+    snap.height = video.videoHeight;
+    const ctx = snap.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, snap.width, snap.height);
+
+    snap.toBlob(
+      (blob) => {
+        if (!blob) {
+          showToast('No se pudo congelar la toma');
+          return;
+        }
+        if (photoUrl) URL.revokeObjectURL(photoUrl);
+        const url = URL.createObjectURL(blob);
+        const alreadyLocked = carLocked;
+        skipAutoDetectPhotoRef.current = alreadyLocked;
+        stop();
+        smootherRef.current.reset();
+        trackingPrevRef.current = null;
+        lockConfirmRef.current = null;
+        setTracking(false);
+        setPhotoContain(false);
+        setFrozenFrame(true);
+        setPhotoUrl(url);
+        setMode('photo');
+        showToast(alreadyLocked ? 'Toma congelada · Ajusta con calma' : 'Toma congelada · Analizando…');
+      },
+      'image/jpeg',
+      0.92,
+    );
+  };
+
+  const handleResumeCamera = () => {
+    skipAutoDetectPhotoRef.current = false;
+    setFrozenFrame(false);
+    setSplitActive(false);
+    setActivePanel('none');
+    void request();
   };
 
   const alignDemoToViewport = useCallback(
@@ -467,11 +694,12 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         viewH,
         contain,
       );
-      const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-      const vpWidth = vpHeight * (viewW / Math.max(1, viewH));
-      const exactScale = Math.max(
-        0.2,
-        Math.min(2, ((mapped.radius * 2 * vpWidth) / 1.666) * car.scaleFactor),
+      const exactScale = computeScaleFromRadiusNorm(
+        mapped.radius,
+        viewW,
+        viewH,
+        calibration.rimSize,
+        car.scaleFactor,
       );
 
       dispatch({
@@ -489,7 +717,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         },
       });
     },
-    [demoCarId, dispatch],
+    [demoCarId, calibration.rimSize, dispatch],
   );
 
   // Keep Studio Demo wheels locked cleanly to the active vehicle across phone rotations / resizes.
@@ -506,9 +734,20 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
   const enterDemoMode = (carId: DemoCarId = demoCarId) => {
     stop();
+    smootherRef.current.reset();
+    trackingPrevRef.current = null;
+    lockConfirmRef.current = null;
     setTracking(false);
+    setFrozenFrame(false);
+    setDetectedAnchor(null);
+    setAlignMode(false);
+    setSplitActive(false);
+    setActivePanel('none');
     setCarLocked(true);
     setDemoCarId(carId);
+    const car = getDemoCar(carId);
+    setDetectedVehicleLabel(car.label);
+    setVehicleRec(getVehicleRecommendation(undefined, car.label, getRim(calibration.modelId).sizes));
     setMode('demo');
     alignDemoToViewport(carId);
   };
@@ -519,19 +758,29 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     setDetectedAnchor(null);
     alignDemoToViewport(carId);
     const car = getDemoCar(carId);
+    setDetectedVehicleLabel(car.label);
+    setVehicleRec(getVehicleRecommendation(undefined, car.label, getRim(calibration.modelId).sizes));
     showToast(`Estudio: ${car.label} (${car.angleLabel})`);
   };
 
   const exitToPicker = () => {
     stop();
+    skipAutoDetectPhotoRef.current = false;
+    smootherRef.current.reset();
+    trackingPrevRef.current = null;
+    lockConfirmRef.current = null;
     setTracking(false);
+    setFrozenFrame(false);
     setCarLocked(false);
+    setAlignMode(false);
     setActivePanel('none');
     setMode('none');
     setSettingsOpen(false);
     setFavoritesOpen(false);
     setSplitActive(false);
     setDetectedAnchor(null);
+    setDetectedVehicleLabel(null);
+    setVehicleRec(null);
   };
 
   const handleSaveCurrentLook = () => {
@@ -593,6 +842,73 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     setSavedLooks(deleteSavedLook(id));
   };
 
+  const applyDetectedAnchor = useCallback(
+    (
+      rawAnchor: WheelAnchor,
+      sourceW: number,
+      sourceH: number,
+      viewW: number,
+      viewH: number,
+      contain: boolean,
+    ) => {
+      const anchor = mapAnchorToViewport(rawAnchor, sourceW, sourceH, viewW, viewH, contain);
+      const x = anchor.x * 2 - 1;
+      const y = anchor.y * 2 - 1;
+      const scale = computeScaleFromRadiusNorm(anchor.radius, viewW, viewH, rimSizeRef.current);
+      const dualMode = !anchor.singleWheel;
+      const wheelSpacing =
+        anchor.wheelSpacing !== undefined
+          ? Math.max(0.14, Math.min(0.9, anchor.wheelSpacing))
+          : calibration.wheelSpacing;
+
+      smootherRef.current.reset();
+      lockConfirmRef.current = null;
+      trackingPrevRef.current = { x, wheelSpacing };
+
+      dispatch({
+        type: 'autoCalibrate',
+        x,
+        y,
+        scale,
+        confidence: anchor.confidence,
+        wheelSpacing,
+        dualMode,
+        ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
+        ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
+        ...(anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 6
+          ? { yaw: anchor.yawDeg }
+          : { yaw: 0 }),
+      });
+
+      setCarLocked(true);
+      flashAnchor(anchor);
+
+      if (rawAnchor.vehicleLabel || rawAnchor.vehicleType) {
+        setDetectedVehicleLabel(rawAnchor.vehicleLabel ?? null);
+        const rec = getVehicleRecommendation(
+          rawAnchor.vehicleType,
+          rawAnchor.vehicleLabel,
+          getRim(modelIdRef.current).sizes,
+        );
+        setVehicleRec(rec);
+      }
+
+      const angleNote =
+        anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
+          ? ` · ${Math.round(anchor.yawDeg)}°`
+          : '';
+      if (rawAnchor.source === 'ai') {
+        const label = rawAnchor.vehicleLabel ? `IA: ${rawAnchor.vehicleLabel}` : 'IA: Auto detectado';
+        showToast(`${label}${angleNote}`);
+      } else if (rawAnchor.source === 'fallback') {
+        showToast(`Alineado local · Ajusta si hace falta${angleNote}`);
+      } else {
+        showToast(`Auto detectado · Rines alineados${angleNote}`);
+      }
+    },
+    [calibration.wheelSpacing, dispatch, flashAnchor, showToast],
+  );
+
   const handleDetectPhoto = async () => {
     if (scanning) return;
     const img = bgImgRef.current;
@@ -602,54 +918,22 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     }
     setScanning(true);
     try {
+      const useContain = mode === 'photo' ? photoContain : demoContain;
+      const viewW = img.clientWidth || window.innerWidth;
+      const viewH = img.clientHeight || window.innerHeight;
+
+      // Hybrid step 1: precise server-side AI vision lock.
+      const aiResult = await detectWheelWithAi(img);
+      if (aiResult) {
+        applyDetectedAnchor(aiResult.anchor, img.naturalWidth, img.naturalHeight, viewW, viewH, useContain);
+        return;
+      }
+
+      // Hybrid fallback: local MediaPipe + CV refinement if AI is unavailable/offline.
       const { detectWheelInImage } = await import('@/lib/detect/wheelDetector');
       const rawAnchor = await detectWheelInImage(img);
       if (rawAnchor) {
-        const useContain = mode === 'photo' ? photoContain : demoContain;
-        const anchor = mapAnchorToViewport(
-          rawAnchor,
-          img.naturalWidth,
-          img.naturalHeight,
-          img.clientWidth || window.innerWidth,
-          img.clientHeight || window.innerHeight,
-          useContain,
-        );
-        const x = anchor.x * 2 - 1;
-        const y = anchor.y * 2 - 1;
-        const viewW = img.clientWidth || window.innerWidth;
-        const viewH = img.clientHeight || window.innerHeight;
-        const vpHeight = 2 * 3.6 * Math.tan((22 * Math.PI) / 180);
-        const vpWidth = vpHeight * (Math.max(1, viewW) / Math.max(1, viewH));
-        const scale = Math.max(0.2, Math.min(2, (anchor.radius * 2 * vpWidth) / 1.67));
-        const wheelSpacing =
-          anchor.wheelSpacing !== undefined
-            ? Math.max(0.18, Math.min(0.9, anchor.wheelSpacing))
-            : calibration.wheelSpacing;
-        dispatch({
-          type: 'autoCalibrate',
-          x,
-          y,
-          scale,
-          confidence: anchor.confidence,
-          wheelSpacing,
-          dualMode: true,
-          ...(anchor.rollDeg !== undefined ? { roll: anchor.rollDeg } : {}),
-          ...(anchor.rearScale !== undefined ? { rearScale: anchor.rearScale } : {}),
-          ...(anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
-            ? { yaw: anchor.yawDeg }
-            : {}),
-        });
-        setCarLocked(true);
-        flashAnchor(anchor);
-        const angleNote =
-          anchor.yawDeg !== undefined && Math.abs(anchor.yawDeg) > 10
-            ? ` · Ángulo ${Math.round(anchor.yawDeg)}°`
-            : '';
-        showToast(
-          rawAnchor.source === 'fallback'
-            ? `Alineado en modo local · Ajusta si hace falta${angleNote}`
-            : `Auto detectado · Rines alineados${angleNote}`,
-        );
+        applyDetectedAnchor(rawAnchor, img.naturalWidth, img.naturalHeight, viewW, viewH, useContain);
       } else {
         showToast('No se detectó un auto · Usa "2 toques"');
       }
@@ -657,6 +941,42 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       // eslint-disable-next-line no-console
       console.warn('Auto-detect image failed:', err);
       showToast('Error al detectar · Arrastra manualmente');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleDetectAiCamera = async () => {
+    if (scanning) return;
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0) {
+      showToast('Esperando señal de cámara…');
+      return;
+    }
+    setScanning(true);
+    showToast('Analizando con IA…');
+    try {
+      const viewW = video.clientWidth || window.innerWidth;
+      const viewH = video.clientHeight || window.innerHeight;
+
+      // Hybrid step 1: AI vision analyzes one crisp snapshot to lock wheels & 3/4 pose.
+      const aiResult = await detectWheelWithAi(video);
+      if (aiResult) {
+        applyDetectedAnchor(aiResult.anchor, video.videoWidth, video.videoHeight, viewW, viewH, false);
+        return;
+      }
+
+      // Hybrid fallback: run local MediaPipe detector once on current frame.
+      const { loadDetector, detectWheel } = await import('@/lib/detect/wheelDetector');
+      const detector = await loadDetector();
+      const rawAnchor = detectWheel(detector, video);
+      if (rawAnchor) {
+        applyDetectedAnchor(rawAnchor, video.videoWidth, video.videoHeight, viewW, viewH, false);
+      } else {
+        showToast('No se detectó un carro · Apunta de lado o usa "2 toques"');
+      }
+    } catch {
+      showToast('IA no disponible · Usa "2 toques"');
     } finally {
       setScanning(false);
     }
@@ -711,6 +1031,9 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
   };
 
   const handleApplyTwoTap = (result: TwoTapResult) => {
+    smootherRef.current.reset();
+    trackingPrevRef.current = null;
+    setDetectedAnchor(null);
     dispatch({
       type: 'autoCalibrate',
       x: result.x,
@@ -845,6 +1168,9 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       ctx.rect(cutX, 0, width - cutX, height);
       ctx.clip();
       ctx.drawImage(glCanvas, 0, 0, width, height);
+      if (occlusionReady && occlusionCanvasRef.current) {
+        ctx.drawImage(occlusionCanvasRef.current, 0, 0, width, height);
+      }
       ctx.restore();
 
       // Subtle vertical divider and labels on split captures
@@ -858,12 +1184,15 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText('Antes', 28, 22);
       const afterW = badgeFont * 5.6;
-      ctx.fillStyle = '#2563EB';
-      ctx.fillRect(width - afterW - 16, 16, afterW, badgeFont * 1.9);
       ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(width - afterW - 16, 16, afterW, badgeFont * 1.9);
+      ctx.fillStyle = '#09090B';
       ctx.fillText('Después', width - afterW - 4, 22);
     } else {
       ctx.drawImage(glCanvas, 0, 0, width, height);
+      if (occlusionReady && occlusionCanvasRef.current) {
+        ctx.drawImage(occlusionCanvasRef.current, 0, 0, width, height);
+      }
     }
 
     const model = getRim(calibration.modelId);
@@ -884,8 +1213,8 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       ctx.fillStyle = grad;
       ctx.fillRect(0, yTop - 24, width, barH + 24);
 
-      ctx.fillStyle = '#3B82F6';
-      ctx.fillRect(padX, yTop + barH * 0.24, 4, barH * 0.52);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(padX, yTop + barH * 0.24, 3, barH * 0.52);
 
       const titleSize = Math.max(14, Math.round(barH * 0.25));
       const subSize = Math.max(11, Math.round(barH * 0.17));
@@ -918,8 +1247,8 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
       );
 
       if (width >= 480) {
-        ctx.fillStyle = '#3B82F6';
-        ctx.font = `700 ${Math.max(11, Math.round(barH * 0.17))}px system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = '#E4E4E7';
+        ctx.font = `600 ${Math.max(11, Math.round(barH * 0.16))}px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = 'right';
         ctx.fillText('RIN VR VISION', width - padX, yTop + barH * 0.5);
         ctx.textAlign = 'left';
@@ -966,6 +1295,67 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
     }
   };
 
+  const handleExportComparison = () => {
+    const glCanvas = webglCanvasRef.current;
+    if (!glCanvas) {
+      showToast('Preparando vista 3D…');
+      return;
+    }
+    const model = getRim(calibration.modelId);
+    const finish = FINISH_OPTIONS.find((f) => f.key === calibration.finish) ?? FINISH_OPTIONS[0]!;
+    const caliper =
+      CALIPER_OPTIONS.find((c) => c.key === calibration.caliper) ?? CALIPER_OPTIONS[0]!;
+    const isCompare = Boolean(calibration.compareModelId || calibration.compareFinish);
+    const rearModel = calibration.compareModelId ? getRim(calibration.compareModelId) : model;
+    const rearFinish =
+      FINISH_OPTIONS.find((f) => f.key === (calibration.compareFinish ?? calibration.finish)) ?? finish;
+
+    const card = buildComparisonCardCanvas({
+      glCanvas,
+      bgSource: mode === 'camera' ? videoRef.current : bgImgRef.current,
+      occlusionCanvas: occlusionReady ? occlusionCanvasRef.current : null,
+      contain: mode === 'photo' ? photoContain : mode === 'demo' ? demoContain : false,
+      canvasFilter: mode === 'demo' ? STUDIO_PRESETS[studioPreset].canvasFilter : 'none',
+      splitPercent: splitActive ? splitPercent : 50,
+      ...(detectedVehicleLabel ? { vehicleLabel: detectedVehicleLabel } : {}),
+      titleLine: isCompare
+        ? `A: ${model.label} (${finish.label}) · B: ${rearModel.label} (${rearFinish.label})`
+        : `${model.label} · ${finish.label} · ${calibration.rimSize}"`,
+      subtitleLine: `Mordaza ${caliper.label} · PCD ${model.pcd} · ${model.offsetEt}`,
+      priceLabel: formatPriceCop(model.priceSetCop),
+    });
+
+    if (!card) {
+      showToast('No se pudo generar la comparativa');
+      return;
+    }
+    const filename = `rin-vr-comparativa-${model.style}-${calibration.finish}.png`;
+    card.toBlob(async (blob) => {
+      if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const file = new File([blob], filename, { type: 'image/png' });
+        if (navigator.canShare?.({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `Antes y Después · ${model.label}`,
+            });
+            showToast('Comparativa lista para compartir');
+            return;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') return;
+          }
+        }
+      }
+      const link = document.createElement('a');
+      link.download = filename;
+      const objUrl = blob ? URL.createObjectURL(blob) : card.toDataURL('image/png');
+      link.href = objUrl;
+      link.click();
+      if (blob) setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      showToast('Comparativa Antes/Después guardada');
+    }, 'image/png');
+  };
+
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg-primary">
       <input
@@ -994,7 +1384,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
         <video
           ref={(el) => {
             videoRef.current = el;
-            if (el && stream) el.srcObject = stream;
+            if (el && stream && el.srcObject !== stream) el.srcObject = stream;
           }}
           autoPlay
           playsInline
@@ -1012,6 +1402,10 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           alt="Foto de tu vehículo"
           onLoad={() => {
             sampleSceneLight();
+            if (skipAutoDetectPhotoRef.current) {
+              skipAutoDetectPhotoRef.current = false;
+              return;
+            }
             void handleDetectPhoto();
           }}
           className={`absolute inset-0 size-full bg-black ${photoContain ? 'object-contain' : 'object-cover'}`}
@@ -1052,7 +1446,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
 
       {/* Entry / permission / fallback stage */}
       {!active && (
-        <div className="relative flex size-full flex-col items-center justify-center px-6 text-center">
+        <div className="relative flex size-full flex-col items-center justify-end px-6 pb-10 text-center sm:justify-center sm:pb-0">
           <Image
             src={STUDIO_ENTRY_BG}
             alt=""
@@ -1061,53 +1455,45 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
             sizes="100vw"
             aria-hidden="true"
             referrerPolicy="no-referrer"
-            className="object-cover opacity-35"
+            className="object-cover opacity-50"
           />
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-b from-bg-primary/80 via-bg-primary/70 to-bg-primary"
+            className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/45 to-black/95"
           />
 
           <div className="relative z-10 flex w-full max-w-sm flex-col items-center">
-            <div className="mb-5 flex size-16 items-center justify-center rounded-2xl border border-white/10 bg-bg-surface/80 shadow-xl backdrop-blur">
-              <Logo size={44} className="text-text-primary" />
-            </div>
+            <Logo size={42} className="mb-4 text-white" />
 
-            <h1 className="mb-2 text-2xl font-bold tracking-tight text-text-primary">
-              Probador AR de rines
-            </h1>
-            <p className="mb-6 text-sm leading-relaxed text-zinc-300">
-              10 modelos 3D, 14 acabados metálicos, mordazas pintables, comparador Antes/Después y favoritos.
-            </p>
+            <h1 className="text-3xl font-semibold tracking-tight text-white">Rin VR</h1>
+            <p className="mt-1.5 text-sm text-zinc-300">Prueba rines 3D en tu auto.</p>
 
             {status === 'requesting' && (
-              <p className="mb-4 text-sm font-medium text-accent-primary">
-                Pidiendo permiso de cámara…
-              </p>
+              <p className="mt-5 text-xs font-medium text-white/80">Pidiendo permiso de cámara…</p>
             )}
 
             {status === 'denied' && (
-              <div className="mb-4 w-full rounded-lg border border-white/10 bg-bg-surface/90 p-3 text-left text-xs text-zinc-300">
-                <p className="font-semibold text-text-primary">No se pudo acceder a la cámara.</p>
-                <p className="mt-1 text-text-muted">
-                  Activa el permiso en tu navegador o usa una foto de tu auto.
+              <div className="mt-5 w-full rounded-2xl border border-white/10 bg-black/55 px-4 py-3 text-left text-xs text-zinc-300 backdrop-blur-xl">
+                <p className="font-medium text-white">Sin acceso a la cámara</p>
+                <p className="mt-0.5 text-zinc-400">
+                  Activa el permiso en tu navegador o sube una foto.
                 </p>
-                {error && <p className="mt-1 text-accent-danger">{error.message}</p>}
+                {error && <p className="mt-1 text-red-400">{error.message}</p>}
               </div>
             )}
 
             {status === 'unsupported' && (
-              <p className="mb-4 text-xs text-text-muted">
-                Este navegador no expone cámara en vivo. Puedes subir una foto o abrir el estudio.
+              <p className="mt-5 text-xs text-zinc-400">
+                Este navegador no tiene cámara en vivo. Sube una foto o prueba un auto demo.
               </p>
             )}
 
-            <div className="flex w-full flex-col gap-3">
+            <div className="mt-8 flex w-full flex-col gap-2.5">
               <button
                 type="button"
                 onClick={request}
                 disabled={status === 'requesting'}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-accent-solid px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-900/40 transition-colors hover:bg-accent-solid-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary disabled:opacity-60"
+                className="inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black shadow-xl transition-transform hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 disabled:opacity-60"
               >
                 <svg
                   width="18"
@@ -1126,55 +1512,65 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                 {status === 'denied' ? 'Reintentar cámara' : 'Iniciar cámara'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-bg-surface/90 px-6 py-2.5 text-sm font-semibold text-text-primary backdrop-blur transition-colors hover:border-white/25 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-              >
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border border-white/15 bg-black/45 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
                 >
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                  <circle cx="8.5" cy="8.5" r="1.5" />
-                  <polyline points="21 15 16 10 5 21" />
-                </svg>
-                Subir foto de tu auto
-              </button>
-
-              <button
-                type="button"
-                onClick={() => enterDemoMode('coupe')}
-                className="inline-flex min-h-[40px] w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-medium text-zinc-300 underline-offset-4 transition-colors hover:text-text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-              >
-                Probar en estudio con auto demo
-              </button>
-
-              <div className="flex items-center justify-center gap-1.5 pt-1" role="group" aria-label="Elegir auto demo">
-                {DEMO_CARS.map((car) => (
-                  <button
-                    key={car.id}
-                    type="button"
-                    onClick={() => enterDemoMode(car.id)}
-                    className="min-h-[34px] whitespace-nowrap rounded-lg border border-white/10 bg-black/50 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    {car.label}
-                  </button>
+                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                    <circle cx="8.5" cy="8.5" r="1.5" />
+                    <polyline points="21 15 16 10 5 21" />
+                  </svg>
+                  Subir foto
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => enterDemoMode('coupe')}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-full border border-white/15 bg-black/45 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
+                >
+                  Auto demo
+                </button>
+              </div>
+
+              <div
+                className="flex items-center justify-center gap-1 pt-2 text-[11px] text-zinc-400"
+                role="group"
+                aria-label="Elegir auto demo"
+              >
+                {DEMO_CARS.map((car, index) => (
+                  <span key={car.id} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => enterDemoMode(car.id)}
+                      className="rounded-full px-2 py-1 font-medium text-zinc-300 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      {car.label}
+                    </button>
+                    {index < DEMO_CARS.length - 1 && (
+                      <span aria-hidden="true" className="text-zinc-600">
+                        ·
+                      </span>
+                    )}
+                  </span>
                 ))}
               </div>
             </div>
 
-            <p className="mt-6 max-w-xs text-xs text-text-muted">
-              Todo se procesa en tu dispositivo. No subimos fotos ni video a ningún servidor.
-            </p>
-            <div className="mt-4">
+            <p className="mt-5 text-[11px] text-zinc-500">Detección con IA + respaldo local</p>
+            <div className="mt-3">
               <PWAInstallButton compact />
             </div>
           </div>
@@ -1188,6 +1584,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
             className="absolute inset-0"
             onPointerDown={() => {
               if (showHints) setShowHints(false);
+              if (!tracking && detectedAnchor) setDetectedAnchor(null);
             }}
           >
             {carLocked && <GestureCanvas />}
@@ -1197,11 +1594,30 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
             splitPercent={carLocked && splitActive ? splitPercent : null}
             lightEstimate={lightEstimate}
             customGlbUrl={customGlbUrl}
-            onGlbError={() => showToast('No se pudo cargar el .glb · Usando catálogo')}
+            onGlbError={() => {
+              setCustomGlbUrl(null);
+              setCustomGlbName(null);
+              showToast('No se pudo cargar el .glb · Usando catálogo');
+            }}
             onContextLostChange={(lost) => setWebglLost(lost)}
             onCanvasReady={(c) => {
               webglCanvasRef.current = c;
             }}
+          />
+          {/* Real painted fender-arch pixel occlusion layer (photos, frozen frames & demo) */}
+          <canvas
+            ref={occlusionCanvasRef}
+            aria-hidden="true"
+            style={
+              carLocked && splitActive
+                ? { clipPath: `inset(0 0 0 ${Math.max(0, Math.min(100, splitPercent))}%)` }
+                : undefined
+            }
+            className={`pointer-events-none absolute inset-0 size-full transition-opacity duration-200 ${
+              carLocked && !peekOriginal && (mode === 'photo' || mode === 'demo') && occlusionReady
+                ? 'opacity-100'
+                : 'opacity-0'
+            }`}
           />
           {children}
 
@@ -1219,7 +1635,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-accent-solid px-5 py-2 text-sm font-semibold text-white hover:bg-accent-solid-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-white px-6 py-2 text-sm font-semibold text-black transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 Recargar vista 3D
               </button>
@@ -1231,6 +1647,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
             <TwoTapAligner
               sourceRef={mode === 'camera' ? videoRef : bgImgRef}
               contain={mode === 'photo' ? photoContain : demoContain}
+              rimSize={calibration.rimSize}
               onApply={handleApplyTwoTap}
               onCancel={() => setAlignMode(false)}
             />
@@ -1245,7 +1662,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
           {detectedAnchor?.carBox && (
             <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
               <div
-                className="absolute rounded-xl border border-accent-primary/80 transition-all duration-300"
+                className="absolute rounded-2xl border border-white/60 transition-all duration-300"
                 style={{
                   left: `${detectedAnchor.carBox.x * 100}%`,
                   top: `${detectedAnchor.carBox.y * 100}%`,
@@ -1253,7 +1670,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                   height: `${detectedAnchor.carBox.height * 100}%`,
                 }}
               >
-                <span className="absolute -top-5 left-0 whitespace-nowrap text-[10px] font-medium text-accent-primary drop-shadow">
+                <span className="absolute -top-5 left-0 whitespace-nowrap rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md">
                   Auto · {Math.round(detectedAnchor.confidence * 100)}%
                   {detectedAnchor.yawDeg !== undefined && Math.abs(detectedAnchor.yawDeg) > 8
                     ? ` · ${Math.round(detectedAnchor.yawDeg)}°`
@@ -1262,7 +1679,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
               </div>
               {detectedAnchor.frontWheel && (
                 <div
-                  className="absolute aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent-success/90 bg-accent-success/10 transition-all duration-300"
+                  className="absolute aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-white/10 transition-all duration-300"
                   style={{
                     left: `${detectedAnchor.frontWheel.x * 100}%`,
                     top: `${detectedAnchor.frontWheel.y * 100}%`,
@@ -1273,7 +1690,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
               )}
               {detectedAnchor.rearWheel && (
                 <div
-                  className="absolute aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent-success/90 bg-accent-success/10 transition-all duration-300"
+                  className="absolute aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-white/10 transition-all duration-300"
                   style={{
                     left: `${detectedAnchor.rearWheel.x * 100}%`,
                     top: `${detectedAnchor.rearWheel.y * 100}%`,
@@ -1292,7 +1709,7 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
             <div
               role="status"
               aria-live="polite"
-              className="pointer-events-none absolute left-1/2 top-[calc(max(0.75rem,env(safe-area-inset-top))+58px)] z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-black/80 px-4 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur"
+              className="pointer-events-none absolute left-1/2 top-[calc(max(0.75rem,env(safe-area-inset-top))+58px)] z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/10 bg-black/70 px-4 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-xl"
             >
               {toast}
             </div>
@@ -1304,27 +1721,93 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                 <BackButton />
               </div>
 
+              {mode === 'camera' && <FramingGuide qualityHint={qualityHint} />}
+
               <div className="pb-safe pointer-events-none absolute inset-x-4 bottom-8 z-20 flex flex-col items-center gap-2">
                 <p
                   role="status"
                   aria-live="polite"
-                  className="rounded-full border border-white/10 bg-black/55 px-4 py-1.5 text-xs font-medium text-white/95 backdrop-blur-md"
+                  className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/55 px-4 py-2 text-xs font-medium text-white backdrop-blur-xl"
                 >
-                  {mode === 'photo'
-                    ? scanning
-                      ? 'Buscando carro…'
-                      : 'No se detectó un carro'
-                    : 'Apunta hacia un carro'}
-                </p>
-                {!alignMode && (
-                  <button
-                    type="button"
-                    onClick={() => setAlignMode(true)}
-                    className="pointer-events-auto rounded-full px-3 py-1 text-[11px] font-medium text-white/75 underline-offset-4 transition-colors hover:text-white hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="text-white/75"
                   >
-                    Alinear con 2 toques
-                  </button>
-                )}
+                    <path d="M4 8V6a2 2 0 0 1 2-2h2" />
+                    <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+                    <path d="M20 16v2a2 2 0 0 1-2 2h-2" />
+                    <path d="M8 20H6a2 2 0 0 1-2-2v-2" />
+                  </svg>
+                  <span>
+                    {mode === 'photo'
+                      ? scanning
+                        ? 'Analizando con IA…'
+                        : 'No se detectó un carro'
+                      : scanning
+                        ? 'Analizando con IA…'
+                        : 'Apunta de lado hacia un carro'}
+                  </span>
+                </p>
+                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+                  {mode === 'camera' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleDetectAiCamera()}
+                        disabled={scanning}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black shadow-xl transition-all hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 disabled:opacity-60"
+                      >
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
+                        </svg>
+                        {scanning ? 'Analizando…' : 'Detectar con IA'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFreezeFrame}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
+                      >
+                        Congelar
+                      </button>
+                    </>
+                  )}
+                  {frozenFrame && (
+                    <button
+                      type="button"
+                      onClick={handleResumeCamera}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
+                    >
+                      Volver a cámara
+                    </button>
+                  )}
+                  {!alignMode && (
+                    <button
+                      type="button"
+                      onClick={() => setAlignMode(true)}
+                      className="rounded-full px-3 py-1.5 text-[11px] font-medium text-white/75 underline-offset-4 transition-colors hover:text-white hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      2 toques
+                    </button>
+                  )}
+                </div>
               </div>
             </>
           )}
@@ -1340,14 +1823,15 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                   flashAnchor(anchor);
                   showToast('Auto detectado · Rines alineados');
                 }}
-                {...(mode === 'photo' || mode === 'demo'
-                  ? { onDetectImage: () => void handleDetectPhoto(), detectingImage: scanning }
-                  : {})}
+                onDetectImage={() =>
+                  void (mode === 'camera' ? handleDetectAiCamera() : handleDetectPhoto())
+                }
+                detectingImage={scanning}
               />
 
-              {/* Contextual micro-controls ONLY when actively recording or splitting */}
-              {(recordingReel || splitActive) && (
-                <div className="pointer-events-none absolute inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+54px)] z-20 flex justify-center gap-2">
+              {/* Contextual micro-controls ONLY when recording, splitting, frozen, or suggesting size */}
+              {(recordingReel || splitActive || frozenFrame || vehicleRec) && (
+                <div className="pointer-events-none absolute inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+54px)] z-20 flex flex-wrap justify-center gap-2">
                   {recordingReel && (
                     <button
                       type="button"
@@ -1357,368 +1841,444 @@ export function CameraStage({ children }: { children?: React.ReactNode }) {
                       Detener reel
                     </button>
                   )}
-                  {splitActive && (
+                  {frozenFrame && !recordingReel && (
                     <button
                       type="button"
-                      onClick={() => setSplitActive(false)}
-                      className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur transition-colors hover:bg-black/90"
+                      onClick={handleResumeCamera}
+                      className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-xl transition-colors hover:bg-black/80"
                     >
-                      Salir comparar
+                      Volver a cámara
+                    </button>
+                  )}
+                  {splitActive && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleExportComparison}
+                        className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-black shadow-lg transition-colors hover:bg-zinc-200"
+                      >
+                        Exportar A/B
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSplitActive(false)}
+                        className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-xl transition-colors hover:bg-black/80"
+                      >
+                        Salir comparar
+                      </button>
+                    </>
+                  )}
+                  {vehicleRec && !splitActive && !recordingReel && calibration.rimSize !== vehicleRec.recommendedSize && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dispatch({ type: 'rimSize', value: vehicleRec.recommendedSize });
+                        showToast(`${vehicleRec.label}: ${vehicleRec.recommendedSize}" · ${vehicleRec.note}`);
+                      }}
+                      className="pointer-events-auto inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1 text-[11px] font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/15"
+                    >
+                      <span className="text-zinc-300">{vehicleRec.label}</span>
+                      <span className="text-white/40">·</span>
+                      <span>Sug. {vehicleRec.recommendedSize}&quot;</span>
                     </button>
                   )}
                 </div>
               )}
 
-              {/* Minimal thumb-zone dock (~62px collapsed so ~86% of the viewport stays unobstructed) */}
+              {/* Minimal thumb-zone dock */}
               <div className="pb-safe pointer-events-none absolute inset-x-3 bottom-0 z-20 mx-auto flex max-w-md flex-col items-center gap-2">
                 {showHints && activePanel === 'none' && <GestureHints />}
 
                 {/* Expandable single-row panels */}
                 {activePanel === 'rims' && (
-                  <div className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-bg-surface/90 p-2 shadow-2xl backdrop-blur-md">
-                <RimPicker compact />
-              </div>
-            )}
+                  <div className="pointer-events-auto w-full rounded-3xl border border-white/10 bg-zinc-950/90 p-2 shadow-2xl backdrop-blur-2xl">
+                    <RimPicker compact />
+                  </div>
+                )}
 
-            {activePanel === 'finish' && (
-              <div className="pointer-events-auto w-full rounded-2xl border border-white/10 bg-bg-surface/90 p-2 shadow-2xl backdrop-blur-md">
-                <RimCarousel compact />
-              </div>
-            )}
+                {activePanel === 'finish' && (
+                  <div className="pointer-events-auto w-full rounded-3xl border border-white/10 bg-zinc-950/90 p-2 shadow-2xl backdrop-blur-2xl">
+                    <RimCarousel compact />
+                  </div>
+                )}
 
-            {activePanel === 'tools' && (
-              <div
-                role="dialog"
-                aria-label="Más opciones"
-                className="pointer-events-auto flex max-h-[54dvh] w-full flex-col gap-3 overflow-y-auto rounded-2xl border border-white/10 bg-bg-surface/95 p-3.5 shadow-2xl backdrop-blur-md"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold text-text-primary">Herramientas</p>
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel('none')}
-                    aria-label="Cerrar herramientas"
-                    className="inline-flex size-8 items-center justify-center rounded-full bg-white/10 text-zinc-300 transition-colors hover:bg-white/20 hover:text-white"
+                {activePanel === 'tools' && (
+                  <div
+                    role="dialog"
+                    aria-label="Más opciones"
+                    className="pointer-events-auto flex max-h-[54dvh] w-full flex-col gap-3.5 overflow-y-auto rounded-3xl border border-white/10 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-2xl"
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                  </button>
-                </div>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-semibold tracking-wide text-white">Herramientas</p>
+                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium capitalize text-zinc-300">
+                          Luz: {lightEstimate.sceneMood}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActivePanel('none')}
+                        aria-label="Cerrar herramientas"
+                        className="inline-flex size-8 items-center justify-center rounded-full bg-white/10 text-zinc-300 transition-colors hover:bg-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                      </button>
+                    </div>
 
-                {/* View controls */}
-                <div>
-                  <p className="mb-1.5 text-[11px] font-medium text-text-muted">Vista</p>
-                  <div className="grid grid-cols-3 gap-1.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => dispatch({ type: 'dualMode', value: !calibration.dualMode })}
-                      aria-pressed={calibration.dualMode}
-                      className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                        calibration.dualMode
-                          ? 'bg-accent-solid text-white'
-                          : 'bg-white/5 text-zinc-200 hover:bg-white/10'
-                      }`}
-                    >
-                      {calibration.dualMode ? '2 ruedas' : '1 rueda'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => dispatch({ type: 'spin', value: !calibration.spin })}
-                      aria-pressed={calibration.spin}
-                      className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                        calibration.spin
-                          ? 'bg-accent-solid text-white'
-                          : 'bg-white/5 text-zinc-200 hover:bg-white/10'
-                      }`}
-                    >
-                      {calibration.spin ? 'Girando' : 'Girar'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActivePanel('none');
-                        setAlignMode(true);
-                      }}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10"
-                    >
-                      2 toques
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSplitActive((v) => !v);
-                        setActivePanel('none');
-                      }}
-                      aria-pressed={splitActive}
-                      className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                        splitActive
-                          ? 'bg-white text-black'
-                          : 'bg-white/5 text-zinc-200 hover:bg-white/10'
-                      }`}
-                    >
-                      Comparar
-                    </button>
-                    {mode === 'camera' && (
-                      <>
+                    {/* View controls */}
+                    <div>
+                      <p className="mb-2 text-[11px] font-medium text-zinc-400">Vista</p>
+                      <div className="grid grid-cols-3 gap-1.5 text-xs">
                         <button
                           type="button"
-                          onClick={() => {
-                            setTracking((t) => {
-                              const next = !t;
-                              if (!next) setDetectedAnchor(null);
-                              showToast(next ? 'Seguimiento continuo activo' : 'Seguimiento pausado');
-                              return next;
-                            });
-                          }}
-                          aria-pressed={tracking}
-                          className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                            tracking
-                              ? 'bg-accent-success text-black'
+                          onClick={() => dispatch({ type: 'dualMode', value: !calibration.dualMode })}
+                          aria-pressed={calibration.dualMode}
+                          className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                            calibration.dualMode
+                              ? 'bg-white text-black'
                               : 'bg-white/5 text-zinc-200 hover:bg-white/10'
                           }`}
                         >
-                          Seguir
+                          {calibration.dualMode ? '2 ruedas' : '1 rueda'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'spin', value: !calibration.spin })}
+                          aria-pressed={calibration.spin}
+                          className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                            calibration.spin
+                              ? 'bg-white text-black'
+                              : 'bg-white/5 text-zinc-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {calibration.spin ? 'Girando' : 'Girar'}
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            setTracking(false);
-                            setDetectedAnchor(null);
                             setActivePanel('none');
-                            setCarLocked(false);
+                            setAlignMode(true);
                           }}
-                          className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10"
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                         >
-                          Buscar carro
+                          2 toques
                         </button>
-                      </>
-                    )}
-                    {mode === 'photo' && (
-                      <button
-                        type="button"
-                        onClick={() => setPhotoContain((v) => !v)}
-                        aria-pressed={!photoContain}
-                        className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                          !photoContain
-                            ? 'bg-white text-black'
-                            : 'bg-white/5 text-zinc-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {photoContain ? 'Llenar' : 'Ajustar'}
-                      </button>
-                    )}
-                    {mode === 'demo' && (
-                      <button
-                        type="button"
-                        onClick={cycleStudioPreset}
-                        className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10"
-                      >
-                        {STUDIO_PRESETS[studioPreset].label}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Demo vehicle switcher */}
-                {mode === 'demo' && (
-                  <div>
-                    <p className="mb-1.5 text-[11px] font-medium text-text-muted">Auto demo</p>
-                    <div className="grid grid-cols-4 gap-1.5 text-xs" role="group" aria-label="Cambiar auto demo">
-                      {DEMO_CARS.map((car) => {
-                        const selected = car.id === demoCarId;
-                        return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitActive((v) => !v);
+                            setActivePanel('none');
+                          }}
+                          aria-pressed={splitActive}
+                          className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                            splitActive
+                              ? 'bg-white text-black'
+                              : 'bg-white/5 text-zinc-200 hover:bg-white/10'
+                          }`}
+                        >
+                          Comparar
+                        </button>
+                        {mode === 'camera' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePanel('none');
+                                handleFreezeFrame();
+                              }}
+                              className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                            >
+                              Congelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTracking((t) => {
+                                  const next = !t;
+                                  if (!next) setDetectedAnchor(null);
+                                  showToast(next ? 'Seguimiento continuo activo' : 'Seguimiento pausado');
+                                  return next;
+                                });
+                              }}
+                              aria-pressed={tracking}
+                              className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                                tracking
+                                  ? 'bg-white text-black'
+                                  : 'bg-white/5 text-zinc-200 hover:bg-white/10'
+                              }`}
+                            >
+                              Seguir
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                lockConfirmRef.current = null;
+                                setTracking(false);
+                                setDetectedAnchor(null);
+                                setActivePanel('none');
+                                setCarLocked(false);
+                              }}
+                              className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                            >
+                              Buscar carro
+                            </button>
+                          </>
+                        )}
+                        {mode === 'photo' && (
+                          <>
+                            {frozenFrame && (
+                              <button
+                                type="button"
+                                onClick={handleResumeCamera}
+                                className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                              >
+                                Cámara viva
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetectedAnchor(null);
+                                setPhotoContain((v) => !v);
+                              }}
+                              aria-pressed={!photoContain}
+                              className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                                !photoContain
+                                  ? 'bg-white text-black'
+                                  : 'bg-white/5 text-zinc-200 hover:bg-white/10'
+                              }`}
+                            >
+                              {photoContain ? 'Llenar' : 'Ajustar'}
+                            </button>
+                          </>
+                        )}
+                        {mode === 'demo' && (
                           <button
-                            key={car.id}
                             type="button"
-                            onClick={() => handleSelectDemoCar(car.id)}
-                            aria-pressed={selected}
-                            className={`min-h-[38px] whitespace-nowrap rounded-xl px-2 text-[11px] font-medium transition-colors ${
-                              selected
-                                ? 'bg-accent-solid text-white'
-                                : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
+                            onClick={cycleStudioPreset}
+                            className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                          >
+                            {STUDIO_PRESETS[studioPreset].label}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Demo vehicle switcher */}
+                    {mode === 'demo' && (
+                      <div>
+                        <p className="mb-2 text-[11px] font-medium text-zinc-400">Auto demo</p>
+                        <div className="grid grid-cols-4 gap-1.5 text-xs" role="group" aria-label="Cambiar auto demo">
+                          {DEMO_CARS.map((car) => {
+                            const selected = car.id === demoCarId;
+                            return (
+                              <button
+                                key={car.id}
+                                type="button"
+                                onClick={() => handleSelectDemoCar(car.id)}
+                                aria-pressed={selected}
+                                className={`min-h-[38px] whitespace-nowrap rounded-2xl px-2 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                                  selected
+                                    ? 'bg-white text-black'
+                                    : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
+                                }`}
+                              >
+                                {car.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* History & actions */}
+                    <div>
+                      <p className="mb-2 text-[11px] font-medium text-zinc-400">Acciones</p>
+                      <div className="grid grid-cols-3 gap-1.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={undo}
+                          disabled={!canUndo}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-30"
+                        >
+                          Deshacer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={redo}
+                          disabled={!canRedo}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-30"
+                        >
+                          Rehacer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel('none');
+                            setFavoritesOpen(true);
+                          }}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium tabular-nums text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          Guardados{savedLooks.length > 0 ? ` (${savedLooks.length})` : ''}
+                        </button>
+                        {reelSupported && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePanel('none');
+                              handleToggleReel();
+                            }}
+                            aria-pressed={recordingReel}
+                            className={`min-h-[40px] rounded-2xl px-2 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                              recordingReel
+                                ? 'bg-accent-danger text-white'
+                                : 'bg-white/5 text-zinc-200 hover:bg-white/10'
                             }`}
                           >
-                            {car.label}
+                            {recordingReel ? 'Detener' : 'Grabar reel'}
                           </button>
-                        );
-                      })}
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel('none');
+                            handleExportComparison();
+                          }}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          Exportar A/B
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel('none');
+                            fileInputRef.current?.click();
+                          }}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          {mode === 'photo' ? 'Otra foto' : 'Subir foto'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel('none');
+                            if (mode === 'demo') exitToPicker();
+                            else enterDemoMode(demoCarId);
+                          }}
+                          className="min-h-[40px] rounded-2xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          {mode === 'demo' ? 'Salir' : 'Estudio'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {/* History & actions */}
-                <div>
-                  <p className="mb-1.5 text-[11px] font-medium text-text-muted">Acciones</p>
-                  <div className="grid grid-cols-3 gap-1.5 text-xs">
+                {/* Primary sleek 5-item bottom bar */}
+                <div className="pointer-events-auto mb-2 grid w-full grid-cols-5 items-center rounded-3xl border border-white/10 bg-black/60 p-1.5 shadow-2xl backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel((p) => (p === 'rims' ? 'none' : 'rims'))}
+                    aria-expanded={activePanel === 'rims'}
+                    className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${
+                      activePanel === 'rims'
+                        ? 'bg-white text-black'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <circle cx="12" cy="12" r="2.5" />
+                      <line x1="12" y1="3" x2="12" y2="9.5" />
+                      <line x1="12" y1="14.5" x2="12" y2="21" />
+                      <line x1="4.2" y1="7.5" x2="9.8" y2="10.7" />
+                      <line x1="14.2" y1="13.3" x2="19.8" y2="16.5" />
+                      <line x1="19.8" y1="7.5" x2="14.2" y2="10.7" />
+                      <line x1="9.8" y1="13.3" x2="4.2" y2="16.5" />
+                    </svg>
+                    <span>Rines</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel((p) => (p === 'finish' ? 'none' : 'finish'))}
+                    aria-expanded={activePanel === 'finish'}
+                    className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${
+                      activePanel === 'finish'
+                        ? 'bg-white text-black'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-5 rounded-full ring-1 ${
+                        activePanel === 'finish' ? 'ring-black/25' : 'ring-white/40'
+                      } ${
+                        (FINISH_OPTIONS.find((f) => f.key === calibration.finish) ?? FINISH_OPTIONS[0]!)
+                          .swatchClass
+                      }`}
+                    />
+                    <span>Acabado</span>
+                  </button>
+
+                  <div className="flex items-center justify-center">
                     <button
                       type="button"
-                      onClick={undo}
-                      disabled={!canUndo}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:opacity-30"
+                      onClick={handleCapture}
+                      aria-label="Tomar foto"
+                      className="flex size-12 items-center justify-center rounded-full border-2 border-white/80 bg-transparent p-0.5 shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95"
                     >
-                      Deshacer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={redo}
-                      disabled={!canRedo}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:opacity-30"
-                    >
-                      Rehacer
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActivePanel('none');
-                        setFavoritesOpen(true);
-                      }}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium tabular-nums text-zinc-200 transition-colors hover:bg-white/10"
-                    >
-                      Guardados{savedLooks.length > 0 ? ` (${savedLooks.length})` : ''}
-                    </button>
-                    {reelSupported && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivePanel('none');
-                          handleToggleReel();
-                        }}
-                        aria-pressed={recordingReel}
-                        className={`min-h-[40px] rounded-xl px-2 font-medium transition-colors ${
-                          recordingReel
-                            ? 'bg-accent-danger text-white'
-                            : 'bg-white/5 text-zinc-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {recordingReel ? 'Detener' : 'Grabar reel'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActivePanel('none');
-                        fileInputRef.current?.click();
-                      }}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10"
-                    >
-                      {mode === 'photo' ? 'Otra foto' : 'Subir foto'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActivePanel('none');
-                        if (mode === 'demo') exitToPicker();
-                        else enterDemoMode(demoCarId);
-                      }}
-                      className="min-h-[40px] rounded-xl bg-white/5 px-2 font-medium text-zinc-200 transition-colors hover:bg-white/10"
-                    >
-                      {mode === 'demo' ? 'Salir' : 'Estudio'}
+                      <span className="flex size-full items-center justify-center rounded-full bg-white text-black" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                          <circle cx="12" cy="13" r="4" />
+                        </svg>
+                      </span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onPointerDown={() => setPeekOriginal(true)}
+                    onPointerUp={() => setPeekOriginal(false)}
+                    onPointerLeave={() => setPeekOriginal(false)}
+                    onPointerCancel={() => setPeekOriginal(false)}
+                    aria-pressed={peekOriginal}
+                    aria-label="Mantener para ver auto original"
+                    className={`flex min-h-[48px] select-none flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${
+                      peekOriginal ? 'bg-white text-black' : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                    <span>Original</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel((p) => (p === 'tools' ? 'none' : 'tools'))}
+                    aria-expanded={activePanel === 'tools'}
+                    className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white active:scale-95 ${
+                      activePanel === 'tools'
+                        ? 'bg-white text-black'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                    </svg>
+                    <span>Más</span>
+                  </button>
                 </div>
               </div>
-            )}
-
-            {/* Primary sleek 5-item bottom bar */}
-            <div className="pointer-events-auto mb-2 grid w-full grid-cols-5 items-center rounded-2xl border border-white/10 bg-black/75 p-1.5 shadow-2xl backdrop-blur-md">
-              <button
-                type="button"
-                onClick={() => setActivePanel((p) => (p === 'rims' ? 'none' : 'rims'))}
-                aria-expanded={activePanel === 'rims'}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                  activePanel === 'rims'
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <circle cx="12" cy="12" r="2.5" />
-                  <line x1="12" y1="3" x2="12" y2="9.5" />
-                  <line x1="12" y1="14.5" x2="12" y2="21" />
-                  <line x1="4.2" y1="7.5" x2="9.8" y2="10.7" />
-                  <line x1="14.2" y1="13.3" x2="19.8" y2="16.5" />
-                  <line x1="19.8" y1="7.5" x2="14.2" y2="10.7" />
-                  <line x1="9.8" y1="13.3" x2="4.2" y2="16.5" />
-                </svg>
-                <span>Rines</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActivePanel((p) => (p === 'finish' ? 'none' : 'finish'))}
-                aria-expanded={activePanel === 'finish'}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                  activePanel === 'finish'
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`size-5 rounded-full ring-1 ring-white/40 ${
-                    (FINISH_OPTIONS.find((f) => f.key === calibration.finish) ?? FINISH_OPTIONS[0]!)
-                      .swatchClass
-                  }`}
-                />
-                <span>Acabado</span>
-              </button>
-
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={handleCapture}
-                  aria-label="Tomar foto"
-                  className="flex size-12 items-center justify-center rounded-full bg-white text-black shadow-lg ring-2 ring-white/25 ring-offset-2 ring-offset-black/70 transition-transform hover:scale-105 focus:outline-none focus-visible:ring-accent-primary active:scale-95"
-                >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onPointerDown={() => setPeekOriginal(true)}
-                onPointerUp={() => setPeekOriginal(false)}
-                onPointerLeave={() => setPeekOriginal(false)}
-                onPointerCancel={() => setPeekOriginal(false)}
-                aria-pressed={peekOriginal}
-                aria-label="Mantener para ver auto original"
-                className={`flex min-h-[48px] select-none flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                  peekOriginal ? 'bg-accent-warning text-black' : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-                <span>Original</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActivePanel((p) => (p === 'tools' ? 'none' : 'tools'))}
-                aria-expanded={activePanel === 'tools'}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[10px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                  activePanel === 'tools'
-                    ? 'bg-white/15 text-white'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                </svg>
-                <span>Más</span>
-              </button>
-            </div>
-          </div>
             </>
           )}
 

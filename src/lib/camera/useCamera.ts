@@ -8,6 +8,7 @@ export function useCamera() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     if (isUnsupported()) setStatus('unsupported');
@@ -15,6 +16,7 @@ export function useCamera() {
 
   useEffect(() => {
     return () => {
+      requestIdRef.current += 1;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -23,6 +25,7 @@ export function useCamera() {
   }, []);
 
   const stop = useCallback(() => {
+    requestIdRef.current += 1;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -36,6 +39,7 @@ export function useCamera() {
       setStatus('unsupported');
       return;
     }
+    const id = ++requestIdRef.current;
     setStatus('requesting');
     setError(null);
     try {
@@ -47,6 +51,10 @@ export function useCamera() {
         },
         audio: false,
       });
+      if (id !== requestIdRef.current) {
+        s.getTracks().forEach((t) => t.stop());
+        return;
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -54,6 +62,7 @@ export function useCamera() {
       setStream(s);
       setStatus('granted');
     } catch (e) {
+      if (id !== requestIdRef.current) return;
       setError(e instanceof Error ? e : new Error(String(e)));
       setStatus('denied');
     }

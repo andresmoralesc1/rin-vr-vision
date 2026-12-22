@@ -1,4 +1,4 @@
-import { Box3, Group, Mesh, MeshStandardMaterial, Vector3, type Material } from 'three';
+import { Box3, Group, Mesh, MeshStandardMaterial, Vector3, type Material, type Texture } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { WheelMaterials } from '@/lib/three/rimGeometry';
 
@@ -40,7 +40,7 @@ export function applyMaterialsToWheel(group: Group, mats: WheelMaterials) {
 /**
  * Loads a local `.glb` wheel model (ObjectURL or bundled `/models/wheel.glb`),
  * normalizes its bounding box to diameter ~1.96 units, and tags each mesh so
- * all 8 metallic finishes and 5 caliper colors apply live.
+ * all 16 metallic finishes and 5 caliper colors apply live.
  */
 export async function loadNormalizedGlb(url: string, mats?: WheelMaterials): Promise<Group> {
   const loader = new GLTFLoader();
@@ -79,7 +79,20 @@ export async function loadNormalizedGlb(url: string, mats?: WheelMaterials): Pro
   return wrapper;
 }
 
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'bumpMap',
+  'alphaMap',
+] as const;
+
 export function disposeGlbGroup(group: Group) {
+  const disposedTextures = new Set<Texture>();
+  const disposedMaterials = new Set<Material>();
   group.traverse((obj) => {
     const mesh = obj as Mesh;
     if (!mesh.isMesh) return;
@@ -91,6 +104,16 @@ export function disposeGlbGroup(group: Group) {
         ? [original]
         : [];
     for (const m of mats) {
+      if (disposedMaterials.has(m)) continue;
+      disposedMaterials.add(m);
+      const record = m as unknown as Record<string, unknown>;
+      for (const slot of TEXTURE_SLOTS) {
+        const tex = record[slot];
+        if (tex && typeof (tex as Texture).dispose === 'function' && !disposedTextures.has(tex as Texture)) {
+          disposedTextures.add(tex as Texture);
+          (tex as Texture).dispose();
+        }
+      }
       m.dispose();
     }
   });

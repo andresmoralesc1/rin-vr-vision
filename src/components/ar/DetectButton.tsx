@@ -43,10 +43,10 @@ export function DetectButton({
         disabled={isImageMode && detectingImage}
         aria-pressed={isBusy}
         aria-label="Detectar rueda automáticamente"
-        className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold backdrop-blur transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary disabled:opacity-70 ${
+        className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium backdrop-blur-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 active:scale-95 disabled:opacity-70 ${
           isBusy
-            ? 'bg-accent-warning text-black'
-            : 'bg-black/50 text-text-primary hover:bg-black/70'
+            ? 'border-white bg-white text-black'
+            : 'border-white/10 bg-black/45 text-white hover:bg-black/65'
         }`}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

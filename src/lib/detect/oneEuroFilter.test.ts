@@ -28,4 +28,23 @@ describe('OneEuroFilter', () => {
     const c = s.update({ x: -0.4, y: 0.0, scale: 0.8, wheelSpacing: 0.6 }, 2.0);
     expect(c.x).toBe(-0.4);
   });
+
+  it('smooths optional roll, rearScale, and yaw angles', () => {
+    const s = new WheelPoseSmoother();
+    const first = s.update(
+      { x: 0, y: 0, scale: 0.6, wheelSpacing: 0.5, roll: 0, rearScale: 1, yaw: 0 },
+      0,
+    );
+    expect(first.roll).toBe(0);
+    const second = s.update(
+      { x: 0, y: 0, scale: 0.6, wheelSpacing: 0.5, roll: 8, rearScale: 0.85, yaw: 20 },
+      0.1,
+    );
+    expect(second.roll!).toBeGreaterThan(0);
+    expect(second.roll!).toBeLessThan(8);
+    expect(second.rearScale!).toBeGreaterThan(0.85);
+    expect(second.rearScale!).toBeLessThan(1);
+    expect(second.yaw!).toBeGreaterThan(0);
+    expect(second.yaw!).toBeLessThan(20);
+  });
 });

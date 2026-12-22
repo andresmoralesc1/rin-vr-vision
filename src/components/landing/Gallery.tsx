@@ -98,14 +98,15 @@ export function Gallery() {
             </h2>
             <p className="mt-2 max-w-xl text-sm text-text-muted">
               Toca cualquier acabado para abrirlo directo en el probador AR, donde también tienes
-              titanio, cobre, verde británico, blanco rally, oro rosa y carbono.
+              titanio, cobre, verde británico, blanco rally, oro rosa, carbono, cara diamantada y
+              bronce diamantado.
             </p>
           </div>
           <Link
             href="/app"
             className="shrink-0 whitespace-nowrap text-sm font-semibold text-accent-primary underline-offset-4 transition-colors hover:underline focus:outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
-            Ver los 14 en AR →
+            Ver los 16 en AR →
           </Link>
         </div>
 

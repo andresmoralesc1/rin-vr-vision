@@ -14,9 +14,24 @@ export function PWAShell() {
     window.addEventListener('offline', onOffline);
 
     if ('serviceWorker' in navigator && (window.isSecureContext || window.location.hostname === 'localhost')) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // Ignore registration errors in restricted preview sandboxes.
-      });
+      if (process.env.NODE_ENV === 'production') {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+          // Ignore registration errors in restricted preview sandboxes.
+        });
+      } else {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+        if ('caches' in window) {
+          caches
+            .keys()
+            .then((keys) =>
+              Promise.all(keys.filter((k) => k.startsWith('rin-vr-')).map((k) => caches.delete(k))),
+            )
+            .catch(() => {});
+        }
+      }
     }
 
     return () => {

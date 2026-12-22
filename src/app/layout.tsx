@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     template: '%s',
   },
   description:
-    'Visualiza 10 diseños de rines 3D en 14 acabados metálicos sobre tu auto en realidad aumentada, con comparador Antes y Después directo desde tu navegador.',
+    'Visualiza 10 diseños de rines 3D en 16 acabados metálicos sobre tu auto en realidad aumentada, con comparador Antes y Después directo desde tu navegador.',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -42,7 +42,7 @@ export const metadata: Metadata = {
     siteName: 'Rin VR Vision',
     title: 'Rin VR Vision · Prueba rines en AR',
     description:
-      '10 diseños forjados 3D, 14 acabados PBR, mordazas pintables y comparador Antes / Después sin descargas.',
+      '10 diseños forjados 3D, 16 acabados PBR, mordazas pintables y comparador Antes / Después sin descargas.',
   },
 };
 

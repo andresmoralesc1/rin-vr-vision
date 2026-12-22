@@ -27,11 +27,11 @@ export function SplitCompareSlider({ percent, onChange }: Props) {
 
   return (
     <div ref={containerRef} className="pointer-events-none absolute inset-0 z-20" aria-hidden="false">
-      {/* Labels positioned cleanly beneath top toolbar */}
-      <span className="pointer-events-none absolute left-4 top-[calc(max(0.75rem,env(safe-area-inset-top))+104px)] rounded-sm bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
+      {/* Labels positioned cleanly beneath single-row top bar */}
+      <span className="pointer-events-none absolute left-4 top-[calc(max(0.75rem,env(safe-area-inset-top))+64px)] rounded-full border border-white/10 bg-black/55 px-3 py-1 text-[11px] font-medium text-white backdrop-blur-xl">
         Antes
       </span>
-      <span className="pointer-events-none absolute right-4 top-[calc(max(0.75rem,env(safe-area-inset-top))+104px)] rounded-sm bg-accent-solid/95 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
+      <span className="pointer-events-none absolute right-4 top-[calc(max(0.75rem,env(safe-area-inset-top))+64px)] rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black shadow-lg">
         Después
       </span>
 
@@ -47,7 +47,11 @@ export function SplitCompareSlider({ percent, onChange }: Props) {
         onPointerDown={(e) => {
           e.stopPropagation();
           draggingRef.current = true;
-          (e.target as Element).setPointerCapture(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Synthetic or cancelled pointer events may reject capture.
+          }
           updateFromClientX(e.clientX);
         }}
         onPointerMove={(e) => {
@@ -63,13 +67,21 @@ export function SplitCompareSlider({ percent, onChange }: Props) {
           draggingRef.current = false;
         }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') onChange(Math.max(4, percent - 4));
-          if (e.key === 'ArrowRight') onChange(Math.min(96, percent + 4));
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            e.stopPropagation();
+            onChange(Math.max(4, percent - 4));
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            e.stopPropagation();
+            onChange(Math.min(96, percent + 4));
+          }
         }}
-        className="pointer-events-auto absolute inset-y-0 w-11 -translate-x-1/2 cursor-ew-resize touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+        className="pointer-events-auto absolute inset-y-0 w-11 -translate-x-1/2 cursor-ew-resize touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
       >
         <div className="mx-auto h-full w-0.5 bg-white/90 shadow-[0_0_12px_rgba(0,0,0,0.85)]" />
-        <div className="absolute left-1/2 top-1/2 flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white/90 bg-black/80 text-white shadow-xl backdrop-blur">
+        <div className="absolute left-1/2 top-1/2 flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white/90 bg-black/65 text-white shadow-xl backdrop-blur-xl">
           <svg
             width="16"
             height="16"

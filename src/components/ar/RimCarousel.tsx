@@ -24,16 +24,18 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
             onClick={() => setDetailsOpen((v) => !v)}
             aria-expanded={detailsOpen}
             aria-label="Cambiar medida de rin y color de mordaza"
-            className={`inline-flex min-h-[48px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-2.5 text-[10px] font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+            className={`inline-flex min-h-[48px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl px-2.5 text-[10px] font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
               detailsOpen
-                ? 'bg-white/15 text-text-primary'
-                : 'bg-white/5 text-text-muted hover:bg-white/10 hover:text-text-primary'
+                ? 'bg-white text-black'
+                : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className={`size-2.5 rounded-full ring-1 ring-white/40 ${activeCaliper.swatchClass}`}
+                className={`size-2.5 rounded-full ring-1 ${
+                  detailsOpen ? 'ring-black/25' : 'ring-white/40'
+                } ${activeCaliper.swatchClass}`}
               />
               <span>{calibration.rimSize}&quot;</span>
             </span>
@@ -54,17 +56,17 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
                 type="button"
                 onClick={() => dispatch({ type: 'finish', value: f.key })}
                 aria-pressed={selected}
-                className="flex min-h-[48px] min-w-[54px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1 transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="flex min-h-[48px] min-w-[54px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1 transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 <span
                   aria-hidden="true"
-                  className={`size-8 rounded-full ring-offset-2 ring-offset-bg-surface ${f.swatchClass} ${
-                    selected ? 'ring-2 ring-accent-primary' : 'ring-1 ring-white/20'
+                  className={`size-8 rounded-full ring-offset-2 ring-offset-zinc-950 ${f.swatchClass} ${
+                    selected ? 'ring-2 ring-white' : 'ring-1 ring-white/20'
                   }`}
                 />
                 <span
                   className={`whitespace-nowrap text-[10px] font-medium ${
-                    selected ? 'text-text-primary' : 'text-text-muted'
+                    selected ? 'text-white' : 'text-zinc-400'
                   }`}
                 >
                   {f.label}
@@ -77,9 +79,9 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
 
       {/* Brake caliper + rim diameter row */}
       {(!compact || detailsOpen) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-1 pt-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-1 pt-2">
           <div className="flex items-center gap-0.5" role="group" aria-label="Color de mordaza">
-            <span className="mr-1 shrink-0 text-[11px] font-medium text-text-muted">Mordaza</span>
+            <span className="mr-1 shrink-0 text-[11px] font-medium text-zinc-400">Mordaza</span>
             {CALIPER_OPTIONS.map((c) => {
               const active = calibration.caliper === c.key;
               return (
@@ -89,13 +91,13 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
                   aria-label={`Mordaza ${c.label}`}
                   aria-pressed={active}
                   onClick={() => dispatch({ type: 'caliper', value: c.key })}
-                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
                   <span
                     aria-hidden="true"
                     className={`size-5 rounded-full transition-transform hover:scale-110 ${c.swatchClass} ${
                       active
-                        ? 'ring-2 ring-white ring-offset-2 ring-offset-bg-surface'
+                        ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-950'
                         : 'ring-1 ring-white/25'
                     }`}
                   />
@@ -105,7 +107,7 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
           </div>
 
           <div
-            className="flex items-center gap-0.5 rounded-md bg-white/5 p-0.5"
+            className="flex items-center gap-0.5 rounded-full bg-white/5 p-0.5"
             role="group"
             aria-label="Medida de rin"
           >
@@ -117,8 +119,8 @@ export function RimCarousel({ compact = false }: { compact?: boolean }) {
                   type="button"
                   aria-pressed={active}
                   onClick={() => dispatch({ type: 'rimSize', value: sz })}
-                  className={`min-h-[34px] min-w-[38px] rounded-sm px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                    active ? 'bg-accent-solid text-white' : 'text-text-muted hover:text-white'
+                  className={`min-h-[34px] min-w-[38px] rounded-full px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    active ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   {sz}&quot;
